@@ -234,6 +234,7 @@ export class PisenRuntime {
 	async say(text: string, options: { steer?: boolean; asTask?: boolean } = {}): Promise<Submission> {
 		const root = await this.root();
 		let content = text;
+		let createdTaskId: string | undefined;
 		if (options.asTask) {
 			const outcome = await this.addTask(
 				{ title: text, detail: text, source: "owner" },
@@ -243,18 +244,42 @@ export class PisenRuntime {
 				throw new Error(`未完了タスクが上限（${this.#config.tasks.maxOpen}件）です。`);
 			}
 			if (outcome.kind === "invalid") throw new Error(outcome.message);
+			if (outcome.kind === "created") createdTaskId = outcome.task.id;
 			content = `${text}\n\n[この依頼はタスクとして登録済み: [${outcome.task.id}] status=${outcome.task.status} source=${outcome.task.source}。重複して create_task しないこと。]`;
 		}
 		const inputKind = options.steer ? "app.human.steer" : "app.human.say";
-		const submission = await root.submit(
-			{
-				type: "input",
-				content,
-				...(options.steer ? { whenBusy: "steer" as const } : {}),
-				entry: { kind: inputKind, data: {} },
-			},
-			this.#context,
-		);
+		let submission: Submission;
+		try {
+			submission = await root.submit(
+				{
+					type: "input",
+					content,
+					...(options.steer ? { whenBusy: "steer" as const } : {}),
+					entry: { kind: inputKind, data: {} },
+				},
+				this.#context,
+			);
+		} catch (error) {
+			if (createdTaskId) {
+				const now = this.#now();
+				const rolled = await root
+					.commit<{ kpi: TaskKpi } | undefined>(async (tx) => {
+						const tasks = await tx.doc(TasksDoc, root.id);
+						const index = tasks.items.findIndex((item) => item.id === createdTaskId);
+						if (index < 0) return undefined;
+						tasks.items.splice(index, 1);
+						const kpi = computeTaskKpi(tasks.items, this.#config, now);
+						const goal = await tx.doc(GoalDoc, root.id);
+						appendTaskKpiSample(goal, kpi, this.#config, now);
+						return { kpi };
+					}, this.#context)
+					.catch(() => undefined);
+				if (rolled) {
+					await emitTaskKpiTrace(this.#onTrace, now, rolled.kpi, "app.human.say.rollback");
+				}
+			}
+			throw error;
+		}
 		await emitTrace(this.#onTrace, {
 			at: this.#now(),
 			kind: "run.submitted",
@@ -346,6 +371,7 @@ export class PisenRuntime {
 					...(note !== undefined ? { progressNote: note } : {}),
 				},
 				now,
+				this.#config.tasks.maxOpen,
 			);
 			if (outcome.kind === "missing") return { outcome: "missing" };
 			if (outcome.kind === "invalid") return { outcome: "invalid", message: outcome.message };

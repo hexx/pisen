@@ -416,6 +416,7 @@ export function goalExtension(
 						...(nextDue !== undefined ? { dueAt: nextDue } : {}),
 					},
 					now,
+					config.tasks.maxOpen,
 				);
 				if (outcome.kind !== "updated") return { outcome };
 				if (!outcome.changed) return { outcome };
@@ -468,6 +469,7 @@ export function goalExtension(
 						...(note !== undefined ? { progressNote: note.slice(0, TASK_PROGRESS_NOTE_MAX_CHARS) } : {}),
 					},
 					now,
+					config.tasks.maxOpen,
 				);
 				if (outcome.kind !== "updated") return { outcome };
 				if (!outcome.changed) return { outcome };

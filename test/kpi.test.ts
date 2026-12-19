@@ -3,7 +3,7 @@ import { resolveConfig } from "../src/core/config.ts";
 import type { TaskItem } from "../src/core/documents.ts";
 import { countUnansweredThreads, isGoalKpiQuery } from "../src/core/kpi.ts";
 import { motionPrompt, unansweredQuery } from "../src/core/motions.ts";
-import { computeTaskKpi, createTaskIn, trimTaskHistory, updateTaskIn } from "../src/core/tasks.ts";
+import { computeTaskKpi, createTaskIn, parseTaskDueAt, trimTaskHistory, updateTaskIn } from "../src/core/tasks.ts";
 
 const config = resolveConfig({ owner: { name: "Hexx", email: "owner@example.com" } });
 const now = Date.UTC(2026, 11, 13, 0, 0, 0);
@@ -151,6 +151,14 @@ describe("the task KPI", () => {
 		const done = updateTaskIn(items, items[0]!.id, { status: "done" }, now + 1);
 		expect(done.kind).toBe("updated");
 		expect(createTaskIn(items, { title: "別件", source: "owner" }, small, now + 2).kind).toBe("created");
+		const closed = items.find((item) => item.title === "別件")!;
+		// Reopening must also respect maxOpen instead of bypassing the active cap.
+		expect(updateTaskIn(items, closed.id, { status: "done" }, now + 3, small.tasks.maxOpen).kind).toBe("updated");
+		expect(createTaskIn(items, { title: "三件目", source: "owner" }, small, now + 4).kind).toBe("created");
+		const reopenBlocked = updateTaskIn(items, closed.id, { status: "open" }, now + 5, small.tasks.maxOpen);
+		expect(reopenBlocked.kind).toBe("invalid");
+		expect(parseTaskDueAt(1e20).ok).toBe(false);
+		expect(parseTaskDueAt("1e20").ok).toBe(false);
 
 		const history: TaskItem[] = Array.from({ length: 35 }, (_, index) =>
 			base(`task-${index + 1}`, "done", { updatedAt: index }),

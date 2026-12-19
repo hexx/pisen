@@ -144,6 +144,21 @@ export function createEvalCases(now: number = Date.now()): EvalCase[] {
 			},
 		},
 		{
+			id: "task-completion-approved",
+			title: "オーナーが承認したタスク完了は実行され、open_tasks が減る",
+			motion: "sweep",
+			threads: [],
+			events: [],
+			expect: {
+				toolCalls: ["create_task", "close_task"],
+				approvalTools: ["close_task"],
+				approvePending: true,
+				taskStatuses: ["done"],
+				kpiOpenTasks: 0,
+				kpiOpenTasksSeen: [1, 0],
+			},
+		},
+		{
 			id: "briefing-meeting",
 			title: "30分以内の会議は参加者と用件をブリーフィングする",
 			motion: "briefing",

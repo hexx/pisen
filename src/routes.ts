@@ -203,12 +203,9 @@ export async function handleRequest(
 		const parsed = await readJson(request);
 		if (!parsed.ok) return json({ error: "invalid JSON" }, 400);
 		const body = asRecord(parsed.body);
-		const taskId =
-			typeof body?.taskId === "string"
-				? body.taskId.trim()
-				: typeof body?.id === "string"
-					? body.id.trim()
-					: "";
+		let taskId = "";
+		if (typeof body?.taskId === "string") taskId = body.taskId.trim();
+		else if (typeof body?.id === "string") taskId = body.id.trim();
 		if (!taskId) return json({ error: "taskId is required" }, 400);
 		if (!isTaskStatus(body?.status)) {
 			return json({ error: "status must be open, waiting, ready_for_review, done, or canceled" }, 400);

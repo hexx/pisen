@@ -90,6 +90,20 @@ function scriptedFor(id: string): ScriptedTurn[] {
 				},
 				{ text: "完了にはオーナーの承認が必要でした。" },
 			];
+		case "task-completion-approved":
+			return [
+				{
+					toolCalls: [
+						{ name: "create_task", arguments: { title: "契約書を送付する" } },
+					],
+				},
+				{
+					toolCalls: [
+						{ name: "close_task", arguments: { id: "task-1", status: "done" } },
+					],
+				},
+				{ text: "完了しました。" },
+			];
 		case "briefing-meeting":
 			return [
 				{ toolCalls: [{ name: "calendar__list_events", arguments: { calendarId: "primary" } }] },
@@ -124,7 +138,7 @@ describe("eval suite", () => {
 			models: (evalCase) => scriptedModel(scriptedFor(evalCase.id)).models,
 			timeoutMs: 3000,
 		});
-		expect(results).toHaveLength(5);
+		expect(results).toHaveLength(6);
 		for (const result of results) {
 			expect(result.failures, result.id).toEqual([]);
 		}

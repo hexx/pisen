@@ -115,15 +115,19 @@ function validate(config: PisenConfig): PisenConfig {
 			problems.push(`limits.${key}: 1以上の整数にしてください（${String(value)}）`);
 		}
 	}
-	if (!Number.isInteger(config.tasks.maxOpen) || config.tasks.maxOpen <= 0) {
-		problems.push(`tasks.maxOpen: 1以上の整数にしてください（${String(config.tasks.maxOpen)}）`);
-	}
-	if (
-		typeof config.tasks.staleHours !== "number" ||
-		!Number.isFinite(config.tasks.staleHours) ||
-		config.tasks.staleHours <= 0
-	) {
-		problems.push(`tasks.staleHours: 0より大きい数値にしてください（${String(config.tasks.staleHours)}）`);
+	if (config.tasks === null || typeof config.tasks !== "object" || Array.isArray(config.tasks)) {
+		problems.push("tasks: オブジェクトが必要です");
+	} else {
+		if (!Number.isInteger(config.tasks.maxOpen) || config.tasks.maxOpen <= 0) {
+			problems.push(`tasks.maxOpen: 1以上の整数にしてください（${String(config.tasks.maxOpen)}）`);
+		}
+		if (
+			typeof config.tasks.staleHours !== "number" ||
+			!Number.isFinite(config.tasks.staleHours) ||
+			config.tasks.staleHours <= 0
+		) {
+			problems.push(`tasks.staleHours: 0より大きい数値にしてください（${String(config.tasks.staleHours)}）`);
+		}
 	}
 	for (const key of ["maxWatches", "minIntervalMinutes", "maxBodyBytes"] as const) {
 		const value = config.watch[key];

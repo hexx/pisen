@@ -31,6 +31,8 @@ describe("config", () => {
 		expect(() => resolveConfig({ watch: { allowedHosts: [""] } })).toThrow(/watch\.allowedHosts/);
 		expect(() => resolveConfig({ tasks: { maxOpen: 0 } })).toThrow(/tasks\.maxOpen/);
 		expect(() => resolveConfig({ tasks: { staleHours: 0 } })).toThrow(/tasks\.staleHours/);
+		expect(() => resolveConfig({ tasks: null })).toThrow(/tasks/);
+		expect(() => resolveConfig({ tasks: { staleHours: "24" } })).toThrow(/tasks\.staleHours/);
 	});
 
 	it("defaults and merges task limits", () => {

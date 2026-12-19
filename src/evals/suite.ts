@@ -113,9 +113,14 @@ async function waitWithApprovals(
 		const pending = await runtime.pending().catch(() => []);
 		for (const item of pending) {
 			if (handled.has(item.taskId)) continue;
-			handled.add(item.taskId);
-			approvals.push(item.tool);
-			await runtime.approve(item.taskId, approvePending).catch(() => undefined);
+			try {
+				await runtime.approve(item.taskId, approvePending);
+				handled.add(item.taskId);
+				if (!approvals.includes(item.tool)) approvals.push(item.tool);
+			} catch {
+				// Leave it unhandled so the next poll retries instead of timing out
+				// with the Approval still parked.
+			}
 		}
 		const remaining = deadline - Date.now();
 		if (remaining <= 0) return { kind: "timeout" as const };

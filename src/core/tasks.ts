@@ -52,23 +52,27 @@ export function oneLineTaskText(value: string, max: number): string {
 	return compact.length > max ? `${compact.slice(0, max)}…` : compact;
 }
 
+function validDueMs(value: number): boolean {
+	return Number.isFinite(value) && Number.isFinite(new Date(value).getTime());
+}
+
 /** Parse a due date supplied as ISO text or epoch milliseconds. */
 export function parseTaskDueAt(
 	value: unknown,
 ): { ok: true; dueAt: number | undefined } | { ok: false } {
 	if (value === undefined || value === null) return { ok: true, dueAt: undefined };
 	if (typeof value === "number") {
-		return Number.isFinite(value) ? { ok: true, dueAt: value } : { ok: false };
+		return validDueMs(value) ? { ok: true, dueAt: value } : { ok: false };
 	}
 	if (typeof value === "string") {
 		const trimmed = value.trim();
 		if (!trimmed) return { ok: true, dueAt: undefined };
 		const asNumber = Number(trimmed);
 		if (Number.isFinite(asNumber) && /^\d+(?:\.\d+)?$/.test(trimmed)) {
-			return { ok: true, dueAt: asNumber };
+			return validDueMs(asNumber) ? { ok: true, dueAt: asNumber } : { ok: false };
 		}
 		const parsed = Date.parse(trimmed);
-		return Number.isFinite(parsed) ? { ok: true, dueAt: parsed } : { ok: false };
+		return validDueMs(parsed) ? { ok: true, dueAt: parsed } : { ok: false };
 	}
 	return { ok: false };
 }
@@ -199,6 +203,7 @@ export function updateTaskIn(
 	id: string,
 	patch: UpdateTaskPatch,
 	now: number,
+	maxOpen: number = Number.POSITIVE_INFINITY,
 ): UpdateTaskOutcome {
 	const item = items.find((entry) => entry.id === id);
 	if (!item) return { kind: "missing" };
@@ -220,6 +225,17 @@ export function updateTaskIn(
 		}
 	}
 	if (patch.status !== undefined && patch.status !== item.status) {
+		if (isTerminalTaskStatus(item.status) && isActiveTaskStatus(patch.status)) {
+			const activeCount = items.filter(
+				(entry) => entry.id !== item.id && isActiveTaskStatus(entry.status),
+			).length;
+			if (activeCount >= maxOpen) {
+				return {
+					kind: "invalid",
+					message: `未完了タスクが上限（${maxOpen}件）です。`,
+				};
+			}
+		}
 		item.status = patch.status;
 		changed = true;
 	}
