@@ -149,6 +149,42 @@ export const FollowupsDoc = defineDoc<FollowupsState>({
 	checkpointWhen: () => false,
 });
 
+/** One prompt-driven web/RSS watch target and its last safe-fetch baseline. */
+export type WatchEntry = {
+	id: string;
+	name: string;
+	url: string;
+	kind: "auto" | "rss" | "html";
+	intervalMinutes: number;
+	/** Natural-language condition describing which changes to notify and how to summarize them. */
+	condition: string;
+	enabled: boolean;
+	createdAt: number;
+	nextCheckAt: number;
+	lastCheckedAt?: number;
+	initialized: boolean;
+	etag?: string;
+	lastModified?: string;
+	seenItems?: Array<{ id: string; fingerprint: string; title: string }>;
+	lastHash?: string;
+	lastExcerpt?: string;
+	consecutiveErrors: number;
+	lastError?: string;
+};
+
+export type WatchesState = { items: WatchEntry[] };
+
+/** Registered web sites and RSS/Atom feeds. Baseline state lives here, not in the transcript. */
+export const WatchesDoc = defineDoc<WatchesState>({
+	kind: "app.watches",
+	version: 1,
+	scope: "conversation",
+	history: "latest",
+	fork: "initial",
+	initial: () => ({ items: [] }),
+	checkpointWhen: () => false,
+});
+
 /** The Owner's answer to a parked tool call. */
 export const ApprovalDecision = defineSignal({
 	name: "app.approval",
@@ -162,6 +198,7 @@ export type InputKind =
 	| "app.motion.sweep"
 	| "app.motion.briefing"
 	| "app.motion.dreaming"
+	| "app.motion.watch"
 	| "app.human.steer"
 	| "app.human.say"
 	| "app.human.approval"

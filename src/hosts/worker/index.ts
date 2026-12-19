@@ -211,35 +211,59 @@ export default {
 		return env.Pisen.getByName("owner").fetch(request);
 	},
 
-	/** Match the scheduled wall clock to the configured Motion; cron expressions stay in wrangler.jsonc. */
+	/** Match the scheduled wall clock to configured Motions and the shared hourly watch sweep. */
 	async scheduled(controller: ScheduledController, env: Env): Promise<void> {
 		const config = resolveConfig(
 			env.PISEN_CONFIG ? (JSON.parse(env.PISEN_CONFIG) as unknown) : {},
 		);
 		const motions = motionsAt(config, controller.scheduledTime);
-		if (motions.length === 0) {
-			console.error(
-				`[pisen] 予定時刻 ${new Date(controller.scheduledTime).toISOString()} は PISEN_CONFIG.schedule (${config.timezone}) のどの Motion とも一致しません。wrangler.jsonc の cron と schedule を合わせてください。`,
-			);
-			return;
-		}
+		// An empty match is normal for the hourly watch cron; do not log it as an error.
 		if (!env.PISEN_TOKEN) {
-			console.error(`[pisen] PISEN_TOKEN が未設定のため ${motions.join(", ")} を起動できません。`);
+			if (motions.length > 0 || config.watch.enabled) {
+				console.error(
+					`[pisen] PISEN_TOKEN が未設定のため${motions.length > 0 ? ` ${motions.join(", ")} の起動` : "監視チェック"}を実行できません。`,
+				);
+			}
 			return;
 		}
 		for (const motion of motions) {
-			const response = await env.Pisen.getByName("owner").fetch(
-				new Request("https://pisen.invalid/api/motion", {
-					method: "POST",
-					headers: {
-						"content-type": "application/json",
-						authorization: `Bearer ${env.PISEN_TOKEN}`,
-					},
-					body: JSON.stringify({ motion }),
-				}),
-			);
-			if (!response.ok) {
-				console.error(`[pisen] ${motion} を起動できませんでした: ${response.status}`);
+			try {
+				const response = await env.Pisen.getByName("owner").fetch(
+					new Request("https://pisen.invalid/api/motion", {
+						method: "POST",
+						headers: {
+							"content-type": "application/json",
+							authorization: `Bearer ${env.PISEN_TOKEN}`,
+						},
+						body: JSON.stringify({ motion }),
+					}),
+				);
+				if (!response.ok) {
+					console.error(`[pisen] ${motion} を起動できませんでした: ${response.status}`);
+				}
+			} catch (error) {
+				console.error(`[pisen] ${motion} の起動に失敗しました`, error);
+			}
+		}
+		// Watch checks are isolated from scheduled Motions: a failing site or
+		// transport must not prevent digest/sweep/dreaming from starting.
+		if (config.watch.enabled) {
+			try {
+				const response = await env.Pisen.getByName("owner").fetch(
+					new Request("https://pisen.invalid/api/watches/check", {
+						method: "POST",
+						headers: {
+							"content-type": "application/json",
+							authorization: `Bearer ${env.PISEN_TOKEN}`,
+						},
+						body: JSON.stringify({}),
+					}),
+				);
+				if (!response.ok) {
+					console.error(`[pisen] 監視チェックに失敗しました: ${response.status}`);
+				}
+			} catch (error) {
+				console.error("[pisen] 監視チェックの実行に失敗しました", error);
 			}
 		}
 	},

@@ -13,13 +13,14 @@
 		{ "tag": "v2", "deleted_classes": ["Muse"] },
 		{ "tag": "v3", "new_sqlite_classes": ["Pisen"] }
 	],
-	// These three must match `schedule` in PISEN_CONFIG:
+	// The first three must match `schedule` in PISEN_CONFIG:
 	//   0 22 * * *  = 07:00 Asia/Tokyo  (digest)
 	//   0 8 * * *   = 17:00 Asia/Tokyo  (sweep)
 	//   30 14 * * * = 23:30 Asia/Tokyo  (dreaming)
-	// `scheduled` maps each expression to its Motion; an unmatched one does nothing.
+	// `0 * * * *` is the shared hourly watch sweep; each site's own interval is
+	// decided by WatchesDoc.nextCheckAt, so adding sites needs no redeploy.
 	"triggers": {
-		"crons": ["0 22 * * *", "0 8 * * *", "30 14 * * *"]
+		"crons": ["0 22 * * *", "0 8 * * *", "30 14 * * *", "0 * * * *"]
 	},
 	"observability": { "enabled": true }
 }

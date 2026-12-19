@@ -136,6 +136,50 @@ export function mutatesGoalLabels(
 	});
 }
 
+function allowedWatchHost(url: string, config: PisenConfig): boolean {
+	if (!Array.isArray(config.watch.allowedHosts) || config.watch.allowedHosts.length === 0) {
+		return false;
+	}
+	let host: string;
+	try {
+		host = new URL(url).hostname.toLowerCase();
+	} catch {
+		return false;
+	}
+	if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
+	while (host.endsWith(".")) host = host.slice(0, -1);
+	return config.watch.allowedHosts.some((allowed) => {
+		let value = String(allowed).trim().toLowerCase();
+		if (value.startsWith("[") && value.endsWith("]")) value = value.slice(1, -1);
+		while (value.endsWith(".")) value = value.slice(0, -1);
+		return value.length > 0 && value === host;
+	});
+}
+
+/**
+ * Whether a watch tool call introduces or changes an external URL. Adding a
+ * watch or changing its URL is an Approval unless the target host is explicitly
+ * trusted in `config.watch.allowedHosts`; interval/condition/enable/remove edits
+ * stay ungated. Invalid or missing URLs fail closed.
+ */
+export function mutatesWatchUrl(
+	call: { name: string; arguments: Record<string, unknown> },
+	config: PisenConfig = DEFAULT_CONFIG,
+): boolean {
+	if (call.name === "add_watch") {
+		const url = call.arguments.url;
+		if (typeof url !== "string" || !url.trim()) return true;
+		return !allowedWatchHost(url, config);
+	}
+	if (call.name === "update_watch") {
+		if (!Object.prototype.hasOwnProperty.call(call.arguments, "url")) return false;
+		const url = call.arguments.url;
+		if (typeof url !== "string" || !url.trim()) return true;
+		return !allowedWatchHost(url, config);
+	}
+	return false;
+}
+
 /**
  * Whether a tool call must pass an Approval. Fail closed for MCP tools: only a
  * name we explicitly classified as safe-for-model is exempt, so an unclassified
@@ -155,7 +199,12 @@ export function needsApproval(
 	},
 	config: PisenConfig = DEFAULT_CONFIG,
 ): boolean {
-	return requiresApproval(call.name) || invitesOthers(call) || mutatesGoalLabels(call, config);
+	return (
+		requiresApproval(call.name) ||
+		invitesOthers(call) ||
+		mutatesGoalLabels(call, config) ||
+		mutatesWatchUrl(call, config)
+	);
 }
 
 export type Exposure = {

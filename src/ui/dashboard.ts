@@ -70,6 +70,13 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
       <div id="pending"><span class="meta">なし</span></div>
     </section>
     <section style="margin-top:20px">
+      <h2>監視サイト</h2>
+      <div id="watches"><span class="meta">なし</span></div>
+      <div class="row">
+        <button id="check-watches">今すぐ確認</button>
+      </div>
+    </section>
+    <section style="margin-top:20px">
       <h2>トークン</h2>
       <input id="token" placeholder="PISEN_TOKEN（任意）" />
       <div class="meta" style="margin-top:6px">設定した場合、全 API に Bearer で送られます。</div>
@@ -100,11 +107,17 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
     return response;
   }
   function esc(text) {
-    return String(text).replace(/[&<>]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]; });
+    return String(text).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
   }
   function when(at) {
     if (!at) return "";
     return new Date(at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+  }
+  function whenFull(at) {
+    if (!at) return "未確認";
+    return new Date(at).toLocaleString("ja-JP", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
   }
   function fail(error) {
     document.getElementById("busy").textContent = "失敗: " + error.message;
@@ -130,6 +143,20 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
             '<div><code>' + esc(JSON.stringify(item.arguments)) + "</code></div>" +
             '<div class="row"><button class="ok" data-approve="' + esc(item.taskId) + '">承認</button>' +
             '<button class="no" data-deny="' + esc(item.taskId) + '">拒否</button></div></div>';
+        }).join("");
+      }
+
+      const watches = await (await fetch("/api/watches", { headers: headers() })).json();
+      const watchBox = document.getElementById("watches");
+      if (!watches.watches || watches.watches.length === 0) {
+        watchBox.innerHTML = '<span class="meta">なし</span>';
+      } else {
+        watchBox.innerHTML = watches.watches.map(function (entry) {
+          const state = entry.enabled ? "" : "（停止中）";
+          const error = entry.lastError ? '<div class="meta" style="color:var(--bad)">エラー: ' + esc(entry.lastError) + "</div>" : "";
+          return '<div class="pending"><div><strong>' + esc(entry.name) + state + "</strong></div>" +
+            '<div><code>' + esc(entry.url) + "</code></div>" +
+            '<div class="meta">' + esc(entry.intervalMinutes) + "分ごと / 最終確認: " + esc(whenFull(entry.lastCheckedAt)) + "</div>" + error + "</div>";
         }).join("");
       }
 
@@ -164,6 +191,9 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
         refresh();
       })
       .catch(fail);
+  });
+  document.getElementById("check-watches").addEventListener("click", function () {
+    post("/api/watches/check", { force: true }).then(refresh).catch(fail);
   });
   document.getElementById("halt").addEventListener("click", function () {
     post("/api/halt", { reason: "ダッシュボードから停止" }).then(refresh).catch(fail);

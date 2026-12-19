@@ -26,6 +26,9 @@ describe("config", () => {
 		expect(() => resolveConfig({ schedule: { digest: "7am" } })).toThrow(/schedule\.digest/);
 		expect(() => resolveConfig({ owner: { email: "not-an-address" } })).toThrow(/owner\.email/);
 		expect(() => resolveConfig({ mcp: { gmail: "http://gmailmcp.googleapis.com/x" } })).toThrow(/https/);
+		expect(() => resolveConfig({ watch: { maxWatches: 0 } })).toThrow(/watch\.maxWatches/);
+		expect(() => resolveConfig({ watch: { enabled: "false" } })).toThrow(/watch\.enabled/);
+		expect(() => resolveConfig({ watch: { allowedHosts: [""] } })).toThrow(/watch\.allowedHosts/);
 	});
 
 	it("treats a missing patch as the defaults", () => {
@@ -41,7 +44,7 @@ describe("config", () => {
 });
 
 describe("wrangler cron triggers", () => {
-	it("match DEFAULT_CONFIG.schedule one-to-one for digest, sweep, and dreaming", () => {
+	it("match DEFAULT_CONFIG.schedule one-to-one for digest, sweep, and dreaming, plus the hourly watch sweep", () => {
 		const raw = readFileSync(resolve(process.cwd(), "wrangler.jsonc"), "utf8");
 		const withoutComments = raw
 			.split("\n")
@@ -49,14 +52,15 @@ describe("wrangler cron triggers", () => {
 			.join("\n");
 		const parsed = JSON.parse(withoutComments) as { triggers?: { crons?: string[] } };
 		const crons = parsed.triggers?.crons ?? [];
-		expect(new Set(crons).size).toBe(3);
+		expect(new Set(crons).size).toBe(4);
+		expect(crons).toContain("0 * * * *");
 
 		const expected: Record<string, "digest" | "sweep" | "dreaming"> = {
 			"0 22 * * *": "digest",
 			"0 8 * * *": "sweep",
 			"30 14 * * *": "dreaming",
 		};
-		expect([...crons].sort()).toEqual(Object.keys(expected).sort());
+		expect([...crons].sort()).toEqual([...Object.keys(expected), "0 * * * *"].sort());
 
 		const triggered: string[] = [];
 		for (const [cron, motion] of Object.entries(expected)) {

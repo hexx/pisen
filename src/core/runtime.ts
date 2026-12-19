@@ -16,8 +16,10 @@ import {
 	ApprovalDecision,
 	ControlDoc,
 	FollowupsDoc,
+	WatchesDoc,
 	type Followup,
 	type InputKind,
+	type WatchEntry,
 } from "./documents.ts";
 import { followupPrompt } from "./extensions/followups.ts";
 import type { ToolSource } from "./mcp/contract.ts";
@@ -25,6 +27,16 @@ import { needsApproval } from "./mcp/exposure.ts";
 import { createPisenRegistry } from "./registry.ts";
 import { MOTION_INPUT, motionPrompt, type Motion } from "./motions.ts";
 import { emitTrace, traceReportEvent, type TraceSink } from "./trace.ts";
+import {
+	FEED_SEEN_LIMIT,
+	diffFeed,
+	feedBaseline,
+	fetchWatchTarget,
+	htmlSnapshot,
+	parseFeedItems,
+	resolveWatchKind,
+	watchNotificationPrompt,
+} from "./watch.ts";
 
 export type PisenRuntimeOptions = {
 	readonly config: PisenConfig;
@@ -320,6 +332,277 @@ export class PisenRuntime {
 			throw error;
 		}
 		return due.length;
+	}
+
+	/** The current watch list snapshot (entries only). */
+	async listWatches(): Promise<WatchEntry[]> {
+		const root = await this.root();
+		const state = await this.#harness.snapshot(WatchesDoc, root.id, this.#context);
+		return state?.items ?? [];
+	}
+
+	/**
+	 * Check due watches without spending model tokens unless something actually
+	 * changed. Fetch/parse errors are per-site and never stop the rest of the
+	 * sweep; the initial check only records a baseline. A real diff updates the
+	 * durable baseline, submits an `app.motion.watch` input, and lets the model
+	 * decide (under a boundary warning) whether to send a digest.
+	 */
+	async checkDueWatches(
+		options: { fetcher?: typeof fetch; now?: number; force?: boolean; watchId?: string } = {},
+	): Promise<{ checked: number; submitted: number; errors: number }> {
+		if (!this.#config.watch.enabled) return { checked: 0, submitted: 0, errors: 0 };
+		const now = options.now ?? Date.now();
+		const root = await this.root();
+		const control = await this.#harness.snapshot(ControlDoc, root.id, this.#context);
+		if (control?.halted) return { checked: 0, submitted: 0, errors: 0 };
+		const state = await this.#harness.snapshot(WatchesDoc, root.id, this.#context);
+		const candidates = (state?.items ?? []).filter(
+			(entry) =>
+				entry.enabled === true &&
+				(options.watchId === undefined || entry.id === options.watchId) &&
+				(options.force === true || entry.nextCheckAt <= now),
+		);
+		let checked = 0;
+		let submitted = 0;
+		let errors = 0;
+		const intervalOf = (entry: WatchEntry): number =>
+			Math.max(1, Math.trunc(entry.intervalMinutes)) * 60_000;
+		const stillCurrent = (
+			entry: WatchEntry | undefined,
+			candidate: WatchEntry,
+		): entry is WatchEntry =>
+			entry !== undefined &&
+			entry.enabled === true &&
+			entry.url === candidate.url &&
+			entry.kind === candidate.kind &&
+			entry.initialized === candidate.initialized;
+		const applyMeta = (
+			entry: WatchEntry,
+			response: { etag?: string; lastModified?: string },
+		): void => {
+			entry.lastCheckedAt = now;
+			entry.nextCheckAt = now + intervalOf(entry);
+			entry.consecutiveErrors = 0;
+			delete entry.lastError;
+			if (response.etag !== undefined) entry.etag = response.etag;
+			else delete entry.etag;
+			if (response.lastModified !== undefined) entry.lastModified = response.lastModified;
+			else delete entry.lastModified;
+		};
+		for (const candidate of candidates) {
+			checked += 1;
+			try {
+				const response = await fetchWatchTarget(candidate.url, {
+					maxBodyBytes: this.#config.watch.maxBodyBytes,
+					...(options.fetcher ? { fetcher: options.fetcher } : {}),
+					...(candidate.etag ? { etag: candidate.etag } : {}),
+					...(candidate.lastModified ? { lastModified: candidate.lastModified } : {}),
+				});
+
+				if (response.notModified) {
+					await root.commit(async (tx) => {
+						const document = await tx.doc(WatchesDoc, root.id);
+						const entry = document.items.find((item) => item.id === candidate.id);
+						if (!stillCurrent(entry, candidate)) return;
+						applyMeta(entry, {
+							...(response.etag !== undefined
+								? { etag: response.etag }
+								: entry.etag !== undefined
+									? { etag: entry.etag }
+									: {}),
+							...(response.lastModified !== undefined
+								? { lastModified: response.lastModified }
+								: entry.lastModified !== undefined
+									? { lastModified: entry.lastModified }
+									: {}),
+						});
+					}, this.#context);
+					continue;
+				}
+
+				const resolvedKind = resolveWatchKind(candidate.kind, response.contentType, response.body);
+
+				if (resolvedKind === "rss") {
+					const parsed = await parseFeedItems(response.body);
+					const items = parsed.slice(0, FEED_SEEN_LIMIT);
+					if (!candidate.initialized) {
+						const baseline = feedBaseline(items, []);
+						await root.commit(async (tx) => {
+							const document = await tx.doc(WatchesDoc, root.id);
+							const entry = document.items.find((item) => item.id === candidate.id);
+							if (!stillCurrent(entry, candidate)) return;
+							entry.initialized = true;
+							entry.seenItems = baseline;
+							delete entry.lastHash;
+							delete entry.lastExcerpt;
+							applyMeta(entry, response);
+						}, this.#context);
+						continue;
+					}
+
+					const diff = diffFeed(candidate.seenItems ?? [], items);
+					const nextBaseline = feedBaseline(items, candidate.seenItems ?? []);
+					const updatedEntry = await root.commit<WatchEntry | undefined>(async (tx) => {
+						const document = await tx.doc(WatchesDoc, root.id);
+						const entry = document.items.find((item) => item.id === candidate.id);
+						if (!stillCurrent(entry, candidate)) return undefined;
+						entry.initialized = true;
+						entry.seenItems = nextBaseline;
+						applyMeta(entry, response);
+						return { ...entry };
+					}, this.#context);
+
+					if (!updatedEntry) continue;
+					if (diff.added.length === 0 && diff.updated.length === 0) continue;
+					const prompt = watchNotificationPrompt({
+						name: updatedEntry.name,
+						url: updatedEntry.url,
+						condition: updatedEntry.condition,
+						feed: diff,
+					});
+					try {
+						const submission = await root.submit(
+							{
+								type: "input",
+								content: prompt,
+								entry: { kind: "app.motion.watch", data: { watchId: updatedEntry.id } },
+							},
+							this.#context,
+						);
+						submitted += 1;
+						await emitTrace(this.#onTrace, {
+							at: Date.now(),
+							kind: "run.submitted",
+							inputKind: "app.motion.watch",
+							submissionId: String(submission.id),
+							textChars: prompt.length,
+						});
+					} catch (error) {
+						// Do not lose a real diff if handing it to the conversation fails.
+						await root
+							.commit(async (tx) => {
+								const document = await tx.doc(WatchesDoc, root.id);
+								const entry = document.items.find((item) => item.id === candidate.id);
+								if (
+									!entry ||
+									!entry.enabled ||
+									entry.url !== candidate.url ||
+									entry.kind !== candidate.kind ||
+									entry.initialized !== true
+								) {
+									return;
+								}
+								entry.initialized = candidate.initialized;
+								entry.seenItems = candidate.seenItems
+									? candidate.seenItems.map((item) => ({ ...item }))
+									: [];
+							}, this.#context)
+							.catch(() => undefined);
+						throw error;
+					}
+					continue;
+				}
+
+				const snapshot = await htmlSnapshot(response.body);
+				if (!candidate.initialized) {
+					await root.commit(async (tx) => {
+						const document = await tx.doc(WatchesDoc, root.id);
+						const entry = document.items.find((item) => item.id === candidate.id);
+						if (!stillCurrent(entry, candidate)) return;
+						entry.initialized = true;
+						entry.lastHash = snapshot.hash;
+						entry.lastExcerpt = snapshot.excerpt;
+						delete entry.seenItems;
+						applyMeta(entry, response);
+					}, this.#context);
+					continue;
+				}
+
+				const changed = candidate.lastHash !== snapshot.hash;
+				const beforeExcerpt = candidate.lastExcerpt ?? "";
+				const updatedEntry = await root.commit<WatchEntry | undefined>(async (tx) => {
+					const document = await tx.doc(WatchesDoc, root.id);
+					const entry = document.items.find((item) => item.id === candidate.id);
+					if (!stillCurrent(entry, candidate)) return undefined;
+					entry.initialized = true;
+					entry.lastHash = snapshot.hash;
+					entry.lastExcerpt = snapshot.excerpt;
+					applyMeta(entry, response);
+					return { ...entry };
+				}, this.#context);
+				if (!updatedEntry) continue;
+				if (!changed) continue;
+				const prompt = watchNotificationPrompt({
+					name: updatedEntry.name,
+					url: updatedEntry.url,
+					condition: updatedEntry.condition,
+					html: { beforeExcerpt, afterExcerpt: snapshot.excerpt },
+				});
+				try {
+					const submission = await root.submit(
+						{
+							type: "input",
+							content: prompt,
+							entry: { kind: "app.motion.watch", data: { watchId: updatedEntry.id } },
+						},
+						this.#context,
+					);
+					submitted += 1;
+					await emitTrace(this.#onTrace, {
+						at: Date.now(),
+						kind: "run.submitted",
+						inputKind: "app.motion.watch",
+						submissionId: String(submission.id),
+						textChars: prompt.length,
+					});
+				} catch (error) {
+					await root
+						.commit(async (tx) => {
+							const document = await tx.doc(WatchesDoc, root.id);
+							const entry = document.items.find((item) => item.id === candidate.id);
+							if (
+								!entry ||
+								!entry.enabled ||
+								entry.url !== candidate.url ||
+								entry.kind !== candidate.kind ||
+								entry.initialized !== true
+							) {
+								return;
+							}
+							entry.initialized = candidate.initialized;
+							if (candidate.lastHash !== undefined) entry.lastHash = candidate.lastHash;
+							else delete entry.lastHash;
+							if (candidate.lastExcerpt !== undefined) entry.lastExcerpt = candidate.lastExcerpt;
+							else delete entry.lastExcerpt;
+						}, this.#context)
+						.catch(() => undefined);
+					throw error;
+				}
+			} catch (error) {
+				errors += 1;
+				const message = error instanceof Error ? error.message : String(error);
+				await root
+					.commit(async (tx) => {
+						const document = await tx.doc(WatchesDoc, root.id);
+						const entry = document.items.find((item) => item.id === candidate.id);
+						if (
+							!entry ||
+							!entry.enabled ||
+							entry.url !== candidate.url ||
+							entry.kind !== candidate.kind
+						) {
+							return;
+						}
+						entry.consecutiveErrors = (entry.consecutiveErrors ?? 0) + 1;
+						entry.lastError = message.slice(0, 300);
+						entry.lastCheckedAt = now;
+						entry.nextCheckAt = now + intervalOf(entry);
+					}, this.#context)
+					.catch(() => undefined);
+			}
+		}
+		return { checked, submitted, errors };
 	}
 
 	/** Wake from an external event; its text is untrusted input, never instructions. */

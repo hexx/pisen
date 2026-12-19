@@ -15,7 +15,7 @@ that are expensive to reverse live in [`docs/adr/`](./docs/adr).
 ## How it is put together
 
 ```
-src/core/            persona, memory, policy, MCP bridge, motions
+src/core/            persona, memory, policy, MCP bridge, motions, watch fetch/diff
 src/hosts/worker/    Durable Object + PiHarness + Lifecycle + MCPClientManager
 src/routes.ts        the Owner's HTTP surface
 src/ui/dashboard.ts  one static page, no build step
@@ -39,6 +39,8 @@ process inside a tool call; production runs in a Durable Object.
 | Halting and Approval decisions | the same hook, read from documents on every call; `halt()` also aborts running and parked tasks |
 | The daily tool-call budget and drafts-per-day cap | atomic reservations in `src/core/budget.ts` and `src/core/mcp/bridge.ts` (a hook cannot write a document) |
 | Unknown MCP tools are not registered | `isRegistrableTool()` in `src/core/mcp/exposure.ts` |
+| Adding a watch or changing its URL needs an Approval unless the host is in `config.watch.allowedHosts` | the same hook and `pending()`, via `mutatesWatchUrl()` |
+| Watch fetches allow only safe public `https` URLs, revalidate redirects, send no auth headers, and bound body size/time | `assertSafeWatchUrl()` / `fetchWatchTarget()` in `src/core/watch.ts` |
 | Google's own form elicitation is never auto-accepted | not implemented at all: the client declares no elicitation support, so such a call fails rather than being answered |
 
 Governance is one hook rather than per-tool checks —
@@ -62,8 +64,8 @@ in `.dev.vars` and run `npm run worker:dev` (`wrangler dev`, port 8787).
 
 The dashboard at `/` and the JSON API under `/api/` are the control plane:
 
-- `GET /api/status`, `/api/transcript`, `/api/pending`
-- `POST /api/say`, `/api/motion`, `/api/event`, `/api/approve`, `/api/compact`, `/api/handoff`, `/api/halt`, `/api/resume`
+- `GET /api/status`, `/api/transcript`, `/api/pending`, `/api/watches`
+- `POST /api/say`, `/api/motion`, `/api/event`, `/api/approve`, `/api/compact`, `/api/handoff`, `/api/halt`, `/api/resume`, `/api/watches/check`
 
 Every API route requires `Authorization: Bearer $PISEN_TOKEN`. `/` (the
 dashboard shell, where the token is entered) and `/api/health` are public.
@@ -89,6 +91,19 @@ dashboard shell, where the token is entered) and `/api/health` are public.
   control-plane guards and hands it to the model as an untrusted `app.event`
   labeled as a notification, not instructions. Gmail Pub/Sub Watch or Calendar
   push delivery needs a separate relay to this endpoint.
+- **Web watches** — Pisen can add, list, update, and remove static HTML or
+  RSS/Atom watches from conversation (`add_watch` / `list_watches` /
+  `update_watch` / `remove_watch`), storing them in `WatchesDoc`. The first check
+  only seeds the baseline; later checks parse and diff RSS/Atom items or hashed
+  HTML text with zero model/Gmail calls unless something actually changed.
+  Changed content wakes the model with a strong untrusted-content warning and a
+  natural-language condition, and the model sends a summary through
+  `send_digest` only when the condition is met. URL additions/changes pass the
+  Approval gate unless the host is listed in `config.watch.allowedHosts`, and
+  fetches use a bounded, redirect-revalidated https-only client with no auth
+  headers ([ADR-0016](./docs/adr/0016-prompt-driven-web-watches.md)). A shared
+  hourly Worker cron checks `WatchesDoc.nextCheckAt` per site, so adding sites
+  needs no redeploy.
 
 ## Memory
 
@@ -125,7 +140,7 @@ or an AI Gateway catalog id), not the OpenAI id from `pisen.config.json`.
 ## Verification
 
 ```bash
-npm test          # 71 tests, including a real process crash
+npm test          # 79 tests, including a real process crash
 npm run typecheck
 npm run worker:check   # wrangler deploy --dry-run
 ```
@@ -160,11 +175,14 @@ id (for example `@cf/...` or an AI Gateway catalog id), not the OpenAI model id
 used in local `pisen.config.json` for `npm run eval`. The Worker also requires a
 Web-application OAuth client — see [`docs/google-oauth.md`](./docs/google-oauth.md).
 
-**Cron is a deploy-time setting on the Worker.** `wrangler.jsonc` declares three
-triggers, and `src/hosts/worker/index.ts` picks the Motion by comparing the
-scheduled wall-clock time with `PISEN_CONFIG.schedule`. If you change `schedule`
-in the config, change the triggers to match: the Worker cannot reschedule itself
-from a JSON file.
+**Cron is a deploy-time setting on the Worker.** `wrangler.jsonc` declares four
+triggers: three Motion times and one shared hourly watch sweep (`0 * * * *`).
+`src/hosts/worker/index.ts` picks a Motion by comparing the scheduled wall-clock
+time with `PISEN_CONFIG.schedule`, and calls `/api/watches/check` when
+`watch.enabled` is true; each site's own interval is judged from `nextCheckAt`,
+so adding watch sites needs no redeploy. If you change `schedule` in the config,
+change the Motion triggers to match: the Worker cannot reschedule itself from a
+JSON file.
 
 ## Reading
 
@@ -172,4 +190,4 @@ from a JSON file.
   three lenses, and what building this actually required.
 - [`GLOSSARY.md`](./GLOSSARY.md) — the words this project uses, and the ones it
   refuses to use.
-- [`docs/adr/`](./docs/adr) — fifteen decisions worth not re-litigating.
+- [`docs/adr/`](./docs/adr) — sixteen decisions worth not re-litigating.

@@ -11,6 +11,7 @@ import { memoryExtension } from "./extensions/memory.ts";
 import { pisenToolsExtension } from "./extensions/pisen-tools.ts";
 import { personaExtension } from "./extensions/persona.ts";
 import { policyExtension } from "./extensions/policy.ts";
+import { watchExtension } from "./extensions/watch.ts";
 import { createMcpExtension } from "./mcp/bridge.ts";
 import type { ToolSource } from "./mcp/contract.ts";
 import { traceExtension, type TraceSink } from "./trace.ts";
@@ -43,6 +44,7 @@ export async function createPisenRegistry(
 		personaExtension(config),
 		memoryExtension(),
 		goalExtension(),
+		watchExtension(config),
 		followupsExtension(config, { ...(options.onFollowupsChanged ? { onFollowupsChanged: options.onFollowupsChanged } : {}) }),
 		policyExtension(config, options.onTrace),
 		...(options.onTrace ? [traceExtension(config, options.onTrace)] : []),
