@@ -37,6 +37,8 @@ import {
 	emitTaskKpiTrace,
 	parseTaskDueAt,
 	updateTaskIn,
+	TaskInputError,
+	TaskLimitError,
 	type CreateTaskInput,
 	type CreateTaskOutcome,
 	type TaskKpi,
@@ -234,17 +236,17 @@ export class PisenRuntime {
 	async say(text: string, options: { steer?: boolean; asTask?: boolean } = {}): Promise<Submission> {
 		const root = await this.root();
 		let content = text;
-		let createdTaskId: string | undefined;
+		let createdTask: TaskItem | undefined;
 		if (options.asTask) {
 			const outcome = await this.addTask(
 				{ title: text, detail: text, source: "owner" },
 				"app.human.say",
 			);
 			if (outcome.kind === "full") {
-				throw new Error(`未完了タスクが上限（${this.#config.tasks.maxOpen}件）です。`);
+				throw new TaskLimitError(`未完了タスクが上限（${this.#config.tasks.maxOpen}件）です。`);
 			}
-			if (outcome.kind === "invalid") throw new Error(outcome.message);
-			if (outcome.kind === "created") createdTaskId = outcome.task.id;
+			if (outcome.kind === "invalid") throw new TaskInputError(outcome.message);
+			if (outcome.kind === "created") createdTask = outcome.task;
 			content = `${text}\n\n[この依頼はタスクとして登録済み: [${outcome.task.id}] status=${outcome.task.status} source=${outcome.task.source}。重複して create_task しないこと。]`;
 		}
 		const inputKind = options.steer ? "app.human.steer" : "app.human.say";
@@ -260,13 +262,24 @@ export class PisenRuntime {
 				this.#context,
 			);
 		} catch (error) {
-			if (createdTaskId) {
+			if (createdTask) {
+				const snapshot = createdTask;
 				const now = this.#now();
 				const rolled = await root
 					.commit<{ kpi: TaskKpi } | undefined>(async (tx) => {
 						const tasks = await tx.doc(TasksDoc, root.id);
-						const index = tasks.items.findIndex((item) => item.id === createdTaskId);
+						const index = tasks.items.findIndex((item) => item.id === snapshot.id);
 						if (index < 0) return undefined;
+						const current = tasks.items[index];
+						const unchanged =
+							current !== undefined &&
+							current.updatedAt === snapshot.updatedAt &&
+							current.status === snapshot.status &&
+							current.title === snapshot.title &&
+							current.detail === snapshot.detail &&
+							current.lastProgressNote === snapshot.lastProgressNote &&
+							current.dueAt === snapshot.dueAt;
+						if (!unchanged) return undefined;
 						tasks.items.splice(index, 1);
 						const kpi = computeTaskKpi(tasks.items, this.#config, now);
 						const goal = await tx.doc(GoalDoc, root.id);
@@ -354,7 +367,11 @@ export class PisenRuntime {
 		status: TaskStatus,
 		note?: string,
 		tool: string = "api.tasks.status",
-	): Promise<{ task: TaskItem; kpi: TaskKpi } | undefined> {
+	): Promise<
+		| { kind: "invalid"; message: string }
+		| { kind: "updated"; task: TaskItem; kpi: TaskKpi }
+		| undefined
+	> {
 		const root = await this.root();
 		const now = this.#now();
 		const result = await root.commit<
@@ -382,6 +399,7 @@ export class PisenRuntime {
 			}
 			return { outcome: "updated", task: outcome.task, kpi, changed: outcome.changed };
 		}, this.#context);
+		if (result.outcome === "invalid") return { kind: "invalid", message: result.message };
 		if (result.outcome !== "updated") return undefined;
 		if (result.changed) {
 			await emitTaskKpiTrace(this.#onTrace, now, result.kpi, tool, {
@@ -389,7 +407,7 @@ export class PisenRuntime {
 				status: result.task.status,
 			});
 		}
-		return { task: result.task, kpi: result.kpi };
+		return { kind: "updated", task: result.task, kpi: result.kpi };
 	}
 
 	/** Start a Motion. The prompt is fixed, so the same Motion means the same thing every day. */

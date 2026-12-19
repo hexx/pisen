@@ -312,11 +312,15 @@ describe("Task Goal, KPI, and bounded context", () => {
 		).toBe("open");
 
 		const closed = await runtime.setTaskStatus("task-1", "done");
-		expect(closed?.task.status).toBe("done");
-		expect(closed?.kpi.openTasks).toBe(0);
+		expect(closed?.kind).toBe("updated");
+		if (closed?.kind !== "updated") throw new Error("expected updated");
+		expect(closed.task.status).toBe("done");
+		expect(closed.kpi.openTasks).toBe(0);
 		const reopened = await runtime.setTaskStatus("task-1", "open");
-		expect(reopened?.task.status).toBe("open");
-		expect(reopened?.kpi.openTasks).toBe(1);
+		expect(reopened?.kind).toBe("updated");
+		if (reopened?.kind !== "updated") throw new Error("expected updated");
+		expect(reopened.task.status).toBe("open");
+		expect(reopened.kpi.openTasks).toBe(1);
 		await runtime.close();
 	});
 

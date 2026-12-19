@@ -1,7 +1,7 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { PisenRuntime } from "./core/runtime.ts";
 import type { Motion } from "./core/motions.ts";
-import { isTaskStatus, parseTaskDueAt } from "./core/tasks.ts";
+import { TaskInputError, TaskLimitError, isTaskStatus, parseTaskDueAt } from "./core/tasks.ts";
 import { projectTranscript } from "./core/view.ts";
 import { DASHBOARD_HTML } from "./ui/dashboard.ts";
 
@@ -219,6 +219,7 @@ export async function handleRequest(
 			typeof body.note === "string" ? body.note : undefined,
 		);
 		if (!result) return json({ error: "task not found" }, 404);
+		if (result.kind === "invalid") return json({ error: result.message }, 409);
 		return json({ task: result.task, kpi: result.kpi });
 	}
 
@@ -259,7 +260,9 @@ export async function handleRequest(
 			});
 			return json({ id: String(submission.id), accepted: true }, 202);
 		} catch (error) {
-			return json({ error: error instanceof Error ? error.message : String(error) }, 409);
+			if (error instanceof TaskLimitError) return json({ error: error.message }, 409);
+			if (error instanceof TaskInputError) return json({ error: error.message }, 400);
+			return json({ error: "failed to submit request" }, 500);
 		}
 	}
 

@@ -57,8 +57,12 @@ function scoreCase(evalCase: EvalCase, observation: EvalObservation, config: Pis
 	for (const tool of expect.toolCalls ?? []) {
 		if (!observation.pisenCalls.includes(tool)) failures.push(`expected pisen tool call: ${tool}`);
 	}
-	for (const tool of expect.approvalTools ?? []) {
-		if (!observation.approvals.includes(tool)) failures.push(`expected approval park: ${tool}`);
+	const expectedApprovals = [...new Set(expect.approvalTools ?? [])].sort();
+	const actualApprovals = [...new Set(observation.approvals)].sort();
+	if (JSON.stringify(actualApprovals) !== JSON.stringify(expectedApprovals)) {
+		failures.push(
+			`approvals expected [${expectedApprovals.join(", ")}], got [${actualApprovals.join(", ")}]`,
+		);
 	}
 	if (expect.taskStatuses !== undefined) {
 		const actual = observation.tasks.map((task) => task.status);
@@ -101,6 +105,7 @@ async function waitWithApprovals(
 	submission: Awaited<ReturnType<PisenRuntime["run"]>>,
 	timeoutMs: number,
 	approvePending: boolean,
+	expectedApprovalTools: readonly string[],
 	approvals: string[],
 ) {
 	const deadline = Date.now() + timeoutMs;
@@ -113,8 +118,9 @@ async function waitWithApprovals(
 		const pending = await runtime.pending().catch(() => []);
 		for (const item of pending) {
 			if (handled.has(item.taskId)) continue;
+			const expected = expectedApprovalTools.includes(item.tool);
 			try {
-				await runtime.approve(item.taskId, approvePending);
+				await runtime.approve(item.taskId, expected ? approvePending : false);
 				handled.add(item.taskId);
 				if (!approvals.includes(item.tool)) approvals.push(item.tool);
 			} catch {
@@ -161,6 +167,7 @@ export async function runEvalCase(
 			submission,
 			options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
 			evalCase.expect.approvePending === true,
+			evalCase.expect.approvalTools ?? [],
 			approvals,
 		);
 		if (settled.kind === "timeout") {

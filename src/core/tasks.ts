@@ -24,7 +24,19 @@ export type TaskKpi = {
 	readyForReviewTasks: number;
 };
 
-export type TaskInputError = Error & { code?: string };
+export class TaskInputError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "TaskInputError";
+	}
+}
+
+export class TaskLimitError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "TaskLimitError";
+	}
+}
 
 export function isTaskStatus(value: unknown): value is TaskStatus {
 	return typeof value === "string" && (TASK_STATUSES as readonly string[]).includes(value);
@@ -207,6 +219,22 @@ export function updateTaskIn(
 ): UpdateTaskOutcome {
 	const item = items.find((entry) => entry.id === id);
 	if (!item) return { kind: "missing" };
+	if (
+		patch.status !== undefined &&
+		patch.status !== item.status &&
+		isTerminalTaskStatus(item.status) &&
+		isActiveTaskStatus(patch.status)
+	) {
+		const activeCount = items.filter(
+			(entry) => entry.id !== item.id && isActiveTaskStatus(entry.status),
+		).length;
+		if (activeCount >= maxOpen) {
+			return {
+				kind: "invalid",
+				message: `未完了タスクが上限（${maxOpen}件）です。`,
+			};
+		}
+	}
 	let changed = false;
 	const previousStatus = item.status;
 	if (patch.title !== undefined) {
@@ -225,17 +253,6 @@ export function updateTaskIn(
 		}
 	}
 	if (patch.status !== undefined && patch.status !== item.status) {
-		if (isTerminalTaskStatus(item.status) && isActiveTaskStatus(patch.status)) {
-			const activeCount = items.filter(
-				(entry) => entry.id !== item.id && isActiveTaskStatus(entry.status),
-			).length;
-			if (activeCount >= maxOpen) {
-				return {
-					kind: "invalid",
-					message: `未完了タスクが上限（${maxOpen}件）です。`,
-				};
-			}
-		}
 		item.status = patch.status;
 		changed = true;
 	}
