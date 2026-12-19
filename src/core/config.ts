@@ -20,8 +20,10 @@ export type PisenConfig = {
 	/** Local times, `HH:MM`, in `timezone`. */
 	schedule: { digest: string; sweep: string; dreaming: string };
 	limits: { draftsPerSweep: number; dailyToolCalls: number };
-	/** What makes a thread count toward the Goal. */
+	/** What makes a thread count toward the secondary KPI. */
 	unanswered: { ageHours: number; excludeLabels: string[]; ignoreSenders: string[] };
+	/** Task Goal limits: active task cap and the no-progress threshold for stale tasks. */
+	tasks: { maxOpen: number; staleHours: number };
 	/** Prompt-driven web site and RSS/Atom watch settings. */
 	watch: {
 		enabled: boolean;
@@ -54,6 +56,7 @@ export const DEFAULT_CONFIG: PisenConfig = {
 		excludeLabels: ["CATEGORY_PROMOTIONS", "CATEGORY_UPDATES", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"],
 		ignoreSenders: [],
 	},
+	tasks: { maxOpen: 30, staleHours: 24 },
 	watch: {
 		enabled: true,
 		maxWatches: 20,
@@ -111,6 +114,16 @@ function validate(config: PisenConfig): PisenConfig {
 		if (!Number.isInteger(value) || value <= 0) {
 			problems.push(`limits.${key}: 1以上の整数にしてください（${String(value)}）`);
 		}
+	}
+	if (!Number.isInteger(config.tasks.maxOpen) || config.tasks.maxOpen <= 0) {
+		problems.push(`tasks.maxOpen: 1以上の整数にしてください（${String(config.tasks.maxOpen)}）`);
+	}
+	if (
+		typeof config.tasks.staleHours !== "number" ||
+		!Number.isFinite(config.tasks.staleHours) ||
+		config.tasks.staleHours <= 0
+	) {
+		problems.push(`tasks.staleHours: 0より大きい数値にしてください（${String(config.tasks.staleHours)}）`);
 	}
 	for (const key of ["maxWatches", "minIntervalMinutes", "maxBodyBytes"] as const) {
 		const value = config.watch[key];

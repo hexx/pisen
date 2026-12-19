@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { resolveConfig } from "../src/core/config.ts";
-import { exposureFor, invitesOthers, isOwnerOnly, isRegistrableTool, requiresApproval, needsApproval, mutatesGoalLabels } from "../src/core/mcp/exposure.ts";
+import { exposureFor, invitesOthers, isOwnerOnly, isRegistrableTool, requiresApproval, needsApproval, mutatesGoalLabels, closesTask } from "../src/core/mcp/exposure.ts";
 import type { McpToolInfo } from "../src/core/mcp/contract.ts";
 
 const config = resolveConfig({ owner: { name: "Hexx", email: "owner@example.com" } });
@@ -118,6 +118,28 @@ describe("tool exposure", () => {
 				config,
 			),
 		).toBe(false);
+	});
+
+	it("requires Approval to finish or cancel a task, but allows progress transitions", () => {
+		expect(needsApproval({ name: "create_task", arguments: { title: "a" } }, config)).toBe(false);
+		for (const status of ["open", "waiting", "ready_for_review"]) {
+			expect(
+				needsApproval({ name: "update_task", arguments: { id: "task-1", status } }, config),
+				status,
+			).toBe(false);
+		}
+		for (const status of ["done", "canceled"]) {
+			expect(
+				needsApproval({ name: "update_task", arguments: { id: "task-1", status } }, config),
+				status,
+			).toBe(true);
+			expect(closesTask({ name: "update_task", arguments: { id: "task-1", status } })).toBe(true);
+		}
+		expect(
+			needsApproval({ name: "update_task", arguments: { id: "task-1", progressNote: "進捗" } }, config),
+		).toBe(false);
+		expect(needsApproval({ name: "close_task", arguments: { id: "task-1" } }, config)).toBe(true);
+		expect(closesTask({ name: "close_task", arguments: { id: "task-1", status: "canceled" } })).toBe(true);
 	});
 
 	it("fails closed for an unclassified MCP tool", () => {

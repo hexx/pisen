@@ -29,6 +29,14 @@ describe("config", () => {
 		expect(() => resolveConfig({ watch: { maxWatches: 0 } })).toThrow(/watch\.maxWatches/);
 		expect(() => resolveConfig({ watch: { enabled: "false" } })).toThrow(/watch\.enabled/);
 		expect(() => resolveConfig({ watch: { allowedHosts: [""] } })).toThrow(/watch\.allowedHosts/);
+		expect(() => resolveConfig({ tasks: { maxOpen: 0 } })).toThrow(/tasks\.maxOpen/);
+		expect(() => resolveConfig({ tasks: { staleHours: 0 } })).toThrow(/tasks\.staleHours/);
+	});
+
+	it("defaults and merges task limits", () => {
+		expect(DEFAULT_CONFIG.tasks).toEqual({ maxOpen: 30, staleHours: 24 });
+		const merged = resolveConfig({ tasks: { maxOpen: 5 } });
+		expect(merged.tasks).toEqual({ maxOpen: 5, staleHours: 24 });
 	});
 
 	it("treats a missing patch as the defaults", () => {

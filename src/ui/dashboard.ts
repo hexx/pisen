@@ -36,6 +36,11 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
   textarea, input { width:100%; background:#141619; color:var(--ink); border:1px solid var(--line); border-radius:7px; padding:8px; font:inherit; }
   .row { display:flex; gap:8px; align-items:center; margin-top:8px; flex-wrap:wrap; }
   .pending { border:1px dashed #5a4b1a; border-radius:8px; padding:10px; margin-bottom:10px; }
+  .task { border:1px solid var(--line); border-radius:8px; padding:9px; margin-bottom:8px; }
+  .task .title { font-weight:600; }
+  .task .row { margin-top:6px; }
+  label.check { display:inline-flex; gap:6px; align-items:center; color:var(--dim); font-size:12px; }
+  label.check input { width:auto; }
   code { font-family:ui-monospace, monospace; font-size:12px; color:#cfd3da; word-break:break-all; }
 </style>
 </head>
@@ -45,6 +50,10 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
   <span id="halted" class="pill">—</span>
   <span id="busy" class="pill">—</span>
   <span id="usage" class="pill">—</span>
+  <span id="kpi-open" class="pill">未完了 —</span>
+  <span id="kpi-stale" class="pill">滞留 —</span>
+  <span id="kpi-review" class="pill">確認待ち —</span>
+  <span id="kpi-mail" class="pill">未返信 —</span>
   <span class="grow"></span>
   <button id="halt">停止</button>
   <button id="resume">再開</button>
@@ -55,6 +64,9 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
     <div id="feed"></div>
     <div class="row" style="margin-top:14px">
       <textarea id="say" rows="2" placeholder="Pisen への指示（例: この下書きを送って）"></textarea>
+    </div>
+    <div class="row">
+      <label class="check"><input type="checkbox" id="task-as" /> タスクとして依頼</label>
     </div>
     <div class="row">
       <button data-motion="digest">ダイジェスト</button>
@@ -68,6 +80,10 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
     <section>
       <h2>承認待ち</h2>
       <div id="pending"><span class="meta">なし</span></div>
+    </section>
+    <section style="margin-top:20px">
+      <h2>未完了タスク</h2>
+      <div id="tasks"><span class="meta">なし</span></div>
     </section>
     <section style="margin-top:20px">
       <h2>監視サイト</h2>
@@ -160,6 +176,31 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
         }).join("");
       }
 
+      const tasks = await (await fetch("/api/tasks", { headers: headers() })).json();
+      const taskKpi = tasks.kpi || {};
+      document.getElementById("kpi-open").textContent = "未完了 " + (taskKpi.openTasks || 0);
+      document.getElementById("kpi-stale").textContent = "滞留 " + (taskKpi.staleTasks || 0);
+      document.getElementById("kpi-stale").className = "pill" + (taskKpi.staleTasks ? " bad" : "");
+      document.getElementById("kpi-review").textContent = "確認待ち " + (taskKpi.readyForReviewTasks || 0);
+      const latestKpi = (tasks.kpiHistory || []).slice(-1)[0] || {};
+      document.getElementById("kpi-mail").textContent = "未返信 " + (typeof latestKpi.unansweredThreads === "number" ? latestKpi.unansweredThreads : "—");
+      const activeTasks = (tasks.tasks || []).filter(function (task) {
+        return task.status === "open" || task.status === "waiting" || task.status === "ready_for_review";
+      });
+      const taskBox = document.getElementById("tasks");
+      if (activeTasks.length === 0) {
+        taskBox.innerHTML = '<span class="meta">なし</span>';
+      } else {
+        taskBox.innerHTML = activeTasks.map(function (task) {
+          const due = task.dueAt ? " / 期限: " + esc(new Date(task.dueAt).toLocaleString("ja-JP")) : "";
+          const note = task.lastProgressNote ? '<div class="meta">' + esc(task.lastProgressNote) + "</div>" : "";
+          return '<div class="task"><div class="title">[' + esc(task.id) + "] " + esc(task.title) + '</div>' +
+            '<div class="meta">status: ' + esc(task.status) + " / source: " + esc(task.source) + due + '</div>' + note +
+            '<div class="row"><button class="ok" data-task-done="' + esc(task.id) + '">完了</button>' +
+            '<button class="no" data-task-open="' + esc(task.id) + '">差し戻し</button></div></div>';
+        }).join("");
+      }
+
       const transcript = await (await fetch("/api/transcript", { headers: headers() })).json();
       document.getElementById("feed").innerHTML = (transcript.lines || []).map(function (line) {
         return '<div class="line ' + esc(line.role) + '"><div class="meta">' + esc(line.kind) + " " + when(line.at) + "</div>" + esc(line.text) + "</div>";
@@ -180,14 +221,22 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
     if (target.dataset.motion) {
       post("/api/motion", { motion: target.dataset.motion }).then(refresh).catch(fail);
     }
+    if (target.dataset.taskDone) {
+      post("/api/tasks/status", { taskId: target.dataset.taskDone, status: "done" }).then(refresh).catch(fail);
+    }
+    if (target.dataset.taskOpen) {
+      post("/api/tasks/status", { taskId: target.dataset.taskOpen, status: "open", note: "オーナーが差し戻し" }).then(refresh).catch(fail);
+    }
   });
 
   document.getElementById("send").addEventListener("click", function () {
     const text = document.getElementById("say").value.trim();
     if (!text) return;
-    post("/api/say", { text: text, steer: true })
+    const asTask = document.getElementById("task-as").checked;
+    post("/api/say", { text: text, steer: true, asTask: asTask })
       .then(function () {
         document.getElementById("say").value = "";
+        document.getElementById("task-as").checked = false;
         refresh();
       })
       .catch(fail);

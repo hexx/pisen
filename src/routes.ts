@@ -1,6 +1,7 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { PisenRuntime } from "./core/runtime.ts";
 import type { Motion } from "./core/motions.ts";
+import { isTaskStatus, parseTaskDueAt } from "./core/tasks.ts";
 import { projectTranscript } from "./core/view.ts";
 import { DASHBOARD_HTML } from "./ui/dashboard.ts";
 
@@ -138,6 +139,92 @@ export async function handleRequest(
 		return json({ watches: await runtime.listWatches() });
 	}
 
+	if (url.pathname === "/api/tasks" && request.method === "GET") {
+		const tasks = await runtime.listTasks();
+		const kpi = await runtime.taskKpi();
+		return json({ tasks, kpi, kpiHistory: await runtime.kpiHistory() });
+	}
+
+	if (url.pathname === "/api/tasks" && request.method === "POST") {
+		const parsed = await readJson(request);
+		if (!parsed.ok) return json({ error: "invalid JSON" }, 400);
+		const body = asRecord(parsed.body);
+		if (!body) return json({ error: "body must be an object" }, 400);
+		const title = typeof body.title === "string" ? body.title.trim() : "";
+		if (!title) return json({ error: "title is required" }, 400);
+		if (body.detail !== undefined && typeof body.detail !== "string") {
+			return json({ error: "detail must be a string" }, 400);
+		}
+		if (
+			body.source !== undefined &&
+			body.source !== "owner" &&
+			body.source !== "pisen"
+		) {
+			return json({ error: "source must be owner or pisen" }, 400);
+		}
+		for (const key of ["relatedThreadId", "relatedDraftId"] as const) {
+			if (body[key] !== undefined && typeof body[key] !== "string") {
+				return json({ error: `${key} must be a string` }, 400);
+			}
+		}
+		let dueAt: number | undefined;
+		if (body.dueAt !== undefined) {
+			const parsedDue = parseTaskDueAt(body.dueAt);
+			if (!parsedDue.ok) return json({ error: "dueAt must be an ISO date or epoch ms" }, 400);
+			dueAt = parsedDue.dueAt;
+		}
+		const outcome = await runtime.addTask(
+			{
+				title,
+				...(typeof body.detail === "string" ? { detail: body.detail } : {}),
+				source: typeof body.source === "string" ? body.source : "owner",
+				...(dueAt !== undefined ? { dueAt } : {}),
+				...(typeof body.relatedThreadId === "string"
+					? { relatedThreadId: body.relatedThreadId }
+					: {}),
+				...(typeof body.relatedDraftId === "string"
+					? { relatedDraftId: body.relatedDraftId }
+					: {}),
+			},
+			"api.tasks",
+		);
+		if (outcome.kind === "invalid") return json({ error: outcome.message }, 400);
+		if (outcome.kind === "duplicate") {
+			return json({ error: "duplicate task", task: outcome.task }, 409);
+		}
+		if (outcome.kind === "full") {
+			return json({ error: "open task limit reached" }, 409);
+		}
+		const kpi = await runtime.taskKpi();
+		return json({ id: outcome.task.id, task: outcome.task, kpi });
+	}
+
+	if (url.pathname === "/api/tasks/status" && request.method === "POST") {
+		const parsed = await readJson(request);
+		if (!parsed.ok) return json({ error: "invalid JSON" }, 400);
+		const body = asRecord(parsed.body);
+		const taskId =
+			typeof body?.taskId === "string"
+				? body.taskId.trim()
+				: typeof body?.id === "string"
+					? body.id.trim()
+					: "";
+		if (!taskId) return json({ error: "taskId is required" }, 400);
+		if (!isTaskStatus(body?.status)) {
+			return json({ error: "status must be open, waiting, ready_for_review, done, or canceled" }, 400);
+		}
+		if (body?.note !== undefined && typeof body.note !== "string") {
+			return json({ error: "note must be a string" }, 400);
+		}
+		const result = await runtime.setTaskStatus(
+			taskId,
+			body.status,
+			typeof body.note === "string" ? body.note : undefined,
+		);
+		if (!result) return json({ error: "task not found" }, 404);
+		return json({ task: result.task, kpi: result.kpi });
+	}
+
 	if (url.pathname === "/api/watches/check" && request.method === "POST") {
 		const parsed = await readOptionalJson(request);
 		if (!parsed.ok) return json({ error: "invalid JSON" }, 400);
@@ -165,8 +252,18 @@ export async function handleRequest(
 		const body = asRecord(parsed.body);
 		const text = typeof body?.text === "string" ? body.text.trim() : "";
 		if (!text) return json({ error: "text is required" }, 400);
-		const submission = await runtime.say(text, { steer: body?.steer === true });
-		return json({ id: String(submission.id), accepted: true }, 202);
+		if (body?.asTask !== undefined && typeof body.asTask !== "boolean") {
+			return json({ error: "asTask must be a boolean" }, 400);
+		}
+		try {
+			const submission = await runtime.say(text, {
+				steer: body?.steer === true,
+				...(body?.asTask === true ? { asTask: true } : {}),
+			});
+			return json({ id: String(submission.id), accepted: true }, 202);
+		} catch (error) {
+			return json({ error: error instanceof Error ? error.message : String(error) }, 409);
+		}
 	}
 
 	if (url.pathname === "/api/motion" && request.method === "POST") {

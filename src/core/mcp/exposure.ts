@@ -92,6 +92,22 @@ export function invitesOthers(call: {
 	return false;
 }
 
+/**
+ * Whether a task tool call moves a task to a terminal state (`done` or
+ * `canceled`). The model may move a task among open/waiting/ready_for_review
+ * on its own, but closing it needs the Owner's Approval so the KPI cannot be
+ * driven to zero by self-report. Deleting tasks is not offered at all.
+ */
+export function closesTask(call: {
+	name: string;
+	arguments: Record<string, unknown>;
+}): boolean {
+	if (call.name === "close_task") return true;
+	if (call.name !== "update_task") return false;
+	const status = call.arguments.status;
+	return status === "done" || status === "canceled";
+}
+
 const GOAL_LABEL_TOOLS = new Set(["gmail__label_thread", "gmail__unlabel_thread"]);
 
 function argumentStrings(value: unknown, out: string[], depth = 0): void {
@@ -203,7 +219,8 @@ export function needsApproval(
 		requiresApproval(call.name) ||
 		invitesOthers(call) ||
 		mutatesGoalLabels(call, config) ||
-		mutatesWatchUrl(call, config)
+		mutatesWatchUrl(call, config) ||
+		closesTask(call)
 	);
 }
 

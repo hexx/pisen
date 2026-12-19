@@ -16,9 +16,13 @@ import {
 	ApprovalDecision,
 	ControlDoc,
 	FollowupsDoc,
+	GoalDoc,
+	TasksDoc,
 	WatchesDoc,
 	type Followup,
 	type InputKind,
+	type TaskItem,
+	type TaskStatus,
 	type WatchEntry,
 } from "./documents.ts";
 import { followupPrompt } from "./extensions/followups.ts";
@@ -26,6 +30,17 @@ import type { ToolSource } from "./mcp/contract.ts";
 import { needsApproval } from "./mcp/exposure.ts";
 import { createPisenRegistry } from "./registry.ts";
 import { MOTION_INPUT, motionPrompt, type Motion } from "./motions.ts";
+import {
+	appendTaskKpiSample,
+	computeTaskKpi,
+	createTaskIn,
+	emitTaskKpiTrace,
+	parseTaskDueAt,
+	updateTaskIn,
+	type CreateTaskInput,
+	type CreateTaskOutcome,
+	type TaskKpi,
+} from "./tasks.ts";
 import { emitTrace, traceReportEvent, type TraceSink } from "./trace.ts";
 import {
 	FEED_SEEN_LIMIT,
@@ -92,6 +107,7 @@ export class PisenRuntime {
 	readonly #provider: string;
 	readonly #onTrace: TraceSink | undefined;
 	readonly #onFollowupsChanged: ((nextAt: number | undefined) => void | Promise<void>) | undefined;
+	readonly #clock: (() => number) | undefined;
 	#root: Conversation | undefined;
 
 	private constructor(
@@ -101,6 +117,7 @@ export class PisenRuntime {
 		provider: string,
 		onTrace?: TraceSink,
 		onFollowupsChanged?: (nextAt: number | undefined) => void | Promise<void>,
+		clock?: () => number,
 	) {
 		this.#harness = harness;
 		this.#config = config;
@@ -108,6 +125,11 @@ export class PisenRuntime {
 		this.#provider = provider;
 		this.#onTrace = onTrace;
 		this.#onFollowupsChanged = onFollowupsChanged;
+		this.#clock = clock;
+	}
+
+	#now(): number {
+		return this.#clock ? this.#clock() : Date.now();
 	}
 
 	static async open(options: PisenRuntimeOptions): Promise<PisenRuntime> {
@@ -151,6 +173,7 @@ export class PisenRuntime {
 			provider,
 			options.onTrace,
 			options.onFollowupsChanged,
+			options.clock,
 		);
 	}
 
@@ -202,27 +225,145 @@ export class PisenRuntime {
 		return this.#root;
 	}
 
-	/** Hand Pisen an instruction from the Owner. Queues behind a running job unless it is a Steer. */
-	async say(text: string, options: { steer?: boolean } = {}): Promise<Submission> {
+	/**
+	 * Hand Pisen an instruction from the Owner. Queues behind a running job unless
+	 * it is a Steer. With `asTask`, the runtime deterministically records an
+	 * open task before the model sees the message, so task intake cannot be
+	 * skipped by the prompt.
+	 */
+	async say(text: string, options: { steer?: boolean; asTask?: boolean } = {}): Promise<Submission> {
 		const root = await this.root();
+		let content = text;
+		if (options.asTask) {
+			const outcome = await this.addTask(
+				{ title: text, detail: text, source: "owner" },
+				"app.human.say",
+			);
+			if (outcome.kind === "full") {
+				throw new Error(`未完了タスクが上限（${this.#config.tasks.maxOpen}件）です。`);
+			}
+			if (outcome.kind === "invalid") throw new Error(outcome.message);
+			content = `${text}\n\n[この依頼はタスクとして登録済み: [${outcome.task.id}] status=${outcome.task.status} source=${outcome.task.source}。重複して create_task しないこと。]`;
+		}
 		const inputKind = options.steer ? "app.human.steer" : "app.human.say";
 		const submission = await root.submit(
 			{
 				type: "input",
-				content: text,
+				content,
 				...(options.steer ? { whenBusy: "steer" as const } : {}),
 				entry: { kind: inputKind, data: {} },
 			},
 			this.#context,
 		);
 		await emitTrace(this.#onTrace, {
-			at: Date.now(),
+			at: this.#now(),
 			kind: "run.submitted",
 			inputKind,
 			submissionId: String(submission.id),
-			textChars: text.length,
+			textChars: content.length,
 		});
 		return submission;
+	}
+
+	/** Create a task deterministically and record the task KPI in GoalDoc and Trace. */
+	async addTask(
+		input: CreateTaskInput,
+		tool: string = "api.tasks",
+	): Promise<CreateTaskOutcome> {
+		const root = await this.root();
+		const now = this.#now();
+		const parsedDue = parseTaskDueAt(input.dueAt);
+		if (!parsedDue.ok) return { kind: "invalid", message: "dueAt が不正です。" };
+		const result = await root.commit<
+			| { outcome: CreateTaskOutcome; kpi?: TaskKpi }
+		>(async (tx) => {
+			const tasks = await tx.doc(TasksDoc, root.id);
+			const outcome = createTaskIn(
+				tasks.items,
+				{
+					title: input.title,
+					...(input.detail !== undefined ? { detail: input.detail } : {}),
+					...(input.source !== undefined ? { source: input.source } : {}),
+					...(parsedDue.dueAt !== undefined ? { dueAt: parsedDue.dueAt } : {}),
+					...(input.relatedThreadId ? { relatedThreadId: input.relatedThreadId } : {}),
+					...(input.relatedDraftId ? { relatedDraftId: input.relatedDraftId } : {}),
+				},
+				this.#config,
+				now,
+			);
+			if (outcome.kind !== "created") return { outcome };
+			const kpi = computeTaskKpi(tasks.items, this.#config, now);
+			const goal = await tx.doc(GoalDoc, root.id);
+			appendTaskKpiSample(goal, kpi, this.#config, now);
+			return { outcome, kpi };
+		}, this.#context);
+		if (result.outcome.kind === "created" && result.kpi) {
+			await emitTaskKpiTrace(this.#onTrace, now, result.kpi, tool, {
+				id: result.outcome.task.id,
+				status: result.outcome.task.status,
+			});
+		}
+		return result.outcome;
+	}
+
+	async listTasks(): Promise<TaskItem[]> {
+		const root = await this.root();
+		const tasks = await this.#harness.snapshot(TasksDoc, root.id, this.#context);
+		return tasks?.items ?? [];
+	}
+
+	async taskKpi(now: number = this.#now()): Promise<TaskKpi> {
+		const items = await this.listTasks();
+		return computeTaskKpi(items, this.#config, now);
+	}
+
+	async kpiHistory() {
+		const root = await this.root();
+		const goal = await this.#harness.snapshot(GoalDoc, root.id, this.#context);
+		return goal?.kpiHistory ?? [];
+	}
+
+	/** Owner-only direct state transition, including done/canceled and reopening to open. */
+	async setTaskStatus(
+		taskId: string,
+		status: TaskStatus,
+		note?: string,
+		tool: string = "api.tasks.status",
+	): Promise<{ task: TaskItem; kpi: TaskKpi } | undefined> {
+		const root = await this.root();
+		const now = this.#now();
+		const result = await root.commit<
+			| { outcome: "missing" }
+			| { outcome: "invalid"; message: string }
+			| { outcome: "updated"; task: TaskItem; kpi: TaskKpi; changed: boolean }
+		>(async (tx) => {
+			const tasks = await tx.doc(TasksDoc, root.id);
+			const outcome = updateTaskIn(
+				tasks.items,
+				taskId,
+				{
+					status,
+					...(note !== undefined ? { progressNote: note } : {}),
+				},
+				now,
+			);
+			if (outcome.kind === "missing") return { outcome: "missing" };
+			if (outcome.kind === "invalid") return { outcome: "invalid", message: outcome.message };
+			const kpi = computeTaskKpi(tasks.items, this.#config, now);
+			if (outcome.changed) {
+				const goal = await tx.doc(GoalDoc, root.id);
+				appendTaskKpiSample(goal, kpi, this.#config, now);
+			}
+			return { outcome: "updated", task: outcome.task, kpi, changed: outcome.changed };
+		}, this.#context);
+		if (result.outcome !== "updated") return undefined;
+		if (result.changed) {
+			await emitTaskKpiTrace(this.#onTrace, now, result.kpi, tool, {
+				id: result.task.id,
+				status: result.task.status,
+			});
+		}
+		return { task: result.task, kpi: result.kpi };
 	}
 
 	/** Start a Motion. The prompt is fixed, so the same Motion means the same thing every day. */

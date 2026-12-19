@@ -43,7 +43,7 @@ export async function createPisenRegistry(
 	const extensions = [
 		personaExtension(config),
 		memoryExtension(),
-		goalExtension(),
+		goalExtension(config, { ...(options.onTrace ? { onTrace: options.onTrace } : {}) }),
 		watchExtension(config),
 		followupsExtension(config, { ...(options.onFollowupsChanged ? { onFollowupsChanged: options.onFollowupsChanged } : {}) }),
 		policyExtension(config, options.onTrace),
