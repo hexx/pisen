@@ -69,6 +69,66 @@ describe("structured traces", () => {
 		await runtime.close();
 	});
 
+	it("records task KPI counts and ids/statuses without task titles or detail text", async () => {
+		const events: TraceEvent[] = [];
+		const { runtime } = await openPisen(
+			[
+				{
+					toolCalls: [
+						{
+							name: "create_task",
+							arguments: { title: "TRACE-SECRET-TITLE", detail: "TRACE-SECRET-DETAIL" },
+						},
+					],
+				},
+				{
+					toolCalls: [
+						{
+							name: "update_task",
+							arguments: {
+								id: "task-1",
+								status: "ready_for_review",
+								progressNote: "TRACE-SECRET-NOTE",
+							},
+						},
+					],
+				},
+				{ text: "進めました。" },
+			],
+			(event) => {
+				events.push(event);
+			},
+		);
+		await runtime
+			.say("タスクを進めて", { steer: true })
+			.then((submission) => submission.wait(BACKGROUND_CONTEXT));
+		await waitFor(async () =>
+			events.some((event) => event.kind === "run.end") ? true : undefined,
+		);
+
+		const openTaskEvents = events.filter(
+			(event) => event.kind === "kpi" && event.metric === "open_tasks",
+		);
+		expect(openTaskEvents.map((event) => (event.kind === "kpi" ? event.value : -1))).toEqual([1, 0]);
+		expect(
+			events.some(
+				(event) =>
+					event.kind === "kpi" &&
+					event.metric === "ready_for_review_tasks" &&
+					event.value === 1 &&
+					event.taskId === "task-1" &&
+					event.status === "ready_for_review",
+			),
+		).toBe(true);
+		expect(events.some((event) => event.kind === "kpi" && event.metric === "stale_tasks")).toBe(true);
+		expect(events.some((event) => event.kind === "kpi" && event.metric === "unanswered_threads")).toBe(false);
+		const serialized = JSON.stringify(events);
+		expect(serialized).not.toContain("TRACE-SECRET-TITLE");
+		expect(serialized).not.toContain("TRACE-SECRET-DETAIL");
+		expect(serialized).not.toContain("TRACE-SECRET-NOTE");
+		await runtime.close();
+	});
+
 	it("records an Approval request, the Owner's answer, and the decision", async () => {
 		const events: TraceEvent[] = [];
 		const { runtime, google } = await openPisen(

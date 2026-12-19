@@ -32,11 +32,17 @@
     ],
     "ignoreSenders": []
   },
+  "tasks": {
+    "maxOpen": 30,
+    "staleHours": 24
+  },
   "watch": {
     "enabled": true,
     "maxWatches": 20,
     "minIntervalMinutes": 30,
     "maxBodyBytes": 512000,
-    "allowedHosts": ["radar.cloudflare.com"]
+    "allowedHosts": [
+      "radar.cloudflare.com"
+    ]
   }
 }

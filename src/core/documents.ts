@@ -94,11 +94,14 @@ export const ToolOutputDoc = defineDoc<ToolOutputState>({
 });
 
 
-/** One observed sample of the Goal's KPI: Unanswered threads for a local date. */
+/** One observed sample of the Goal's KPI: tasks (primary) and unanswered threads (secondary). */
 export type GoalKpiSample = {
 	date: string;
 	at: number;
-	unansweredThreads: number;
+	unansweredThreads?: number;
+	openTasks?: number;
+	staleTasks?: number;
+	readyForReviewTasks?: number;
 };
 
 /** One Draft Pisen created, tracked so Dreaming can compare it with what the Owner sent. */
@@ -120,11 +123,58 @@ export type GoalState = {
 
 export const GoalDoc = defineDoc<GoalState>({
 	kind: "app.goal",
-	version: 1,
+	version: 2,
 	scope: "conversation",
 	history: "latest",
 	fork: "initial",
 	initial: () => ({ kpiHistory: [], drafts: [] }),
+	migrate: (value, fromVersion) => {
+		if (fromVersion >= 2) return value as unknown as GoalState;
+		const legacy = (value ?? {}) as Partial<GoalState>;
+		return {
+			kpiHistory: Array.isArray(legacy.kpiHistory) ? legacy.kpiHistory : [],
+			drafts: Array.isArray(legacy.drafts) ? legacy.drafts : [],
+		};
+	},
+	checkpointWhen: () => false,
+});
+
+/** The five states of an Owner request task. Terminal states need the Owner's Approval. */
+export type TaskStatus = "open" | "waiting" | "ready_for_review" | "done" | "canceled";
+
+/** Where a task came from: the Owner directly, or Pisen picking up a request. */
+export type TaskSource = "owner" | "pisen";
+
+/** One Owner request Pisen is responsible for finishing. */
+export type TaskItem = {
+	id: string;
+	title: string;
+	detail: string;
+	status: TaskStatus;
+	source: TaskSource;
+	dueAt?: number;
+	createdAt: number;
+	updatedAt: number;
+	lastProgressNote?: string;
+	relatedThreadId?: string;
+	relatedDraftId?: string;
+};
+
+/** Bounded task register. Active tasks are capped by config.tasks.maxOpen; terminal history by 30. */
+export type TasksState = { items: TaskItem[] };
+
+export const TasksDoc = defineDoc<TasksState>({
+	kind: "app.tasks",
+	version: 1,
+	scope: "conversation",
+	history: "latest",
+	fork: "initial",
+	initial: () => ({ items: [] }),
+	migrate: (value, fromVersion) => {
+		if (fromVersion >= 1) return value as unknown as TasksState;
+		const legacy = (value ?? {}) as Partial<TasksState>;
+		return { items: Array.isArray(legacy.items) ? legacy.items : [] };
+	},
 	checkpointWhen: () => false,
 });
 

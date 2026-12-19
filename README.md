@@ -4,10 +4,12 @@
 [Pi Durable](https://www.npmjs.com/package/@earendil-works/pi-durable) and the
 [Cloudflare Agents SDK](https://developers.cloudflare.com/agents/).
 
-Pisen owns one outcome: **no email that deserves an answer goes unanswered for
-more than a day.** It wakes on its own schedule, drafts replies, briefs the
-Owner before meetings, asks before anything irreversible, and folds what it
-learns back into memory.
+Pisen owns one outcome: **the Owner's request tasks get finished.** It keeps
+unfinished (`open` / `waiting`) and stale tasks at zero, with Pisen's finished
+work separated as `ready_for_review` for the Owner. No email that deserves an
+answer goes unanswered for more than a day is kept as the secondary KPI. It
+wakes on its own schedule, drafts replies, briefs the Owner before meetings,
+asks before anything irreversible, and folds what it learns back into memory.
 
 The design vocabulary lives in [`GLOSSARY.md`](./GLOSSARY.md); the decisions
 that are expensive to reverse live in [`docs/adr/`](./docs/adr).
@@ -40,6 +42,8 @@ process inside a tool call; production runs in a Durable Object.
 | The daily tool-call budget and drafts-per-day cap | atomic reservations in `src/core/budget.ts` and `src/core/mcp/bridge.ts` (a hook cannot write a document) |
 | Unknown MCP tools are not registered | `isRegistrableTool()` in `src/core/mcp/exposure.ts` |
 | Adding a watch or changing its URL needs an Approval unless the host is in `config.watch.allowedHosts` | the same hook and `pending()`, via `mutatesWatchUrl()` |
+| Marking a task `done` or `canceled` (`close_task`, or `update_task` with a terminal status) needs an Approval; task deletion is not offered | the same hook and `pending()`, via `closesTask()` in `src/core/mcp/exposure.ts` |
+| `POST /api/say` with `asTask: true` records an `open` / `owner` task before the model sees the message; `POST /api/tasks` and `POST /api/tasks/status` let the Owner create or finish/reopen tasks directly | `PisenRuntime.addTask()` / `setTaskStatus()` in `src/core/runtime.ts` and the guarded routes in `src/routes.ts` |
 | Watch fetches allow only safe public `https` URLs, revalidate redirects, send no auth headers, and bound body size/time | `assertSafeWatchUrl()` / `fetchWatchTarget()` in `src/core/watch.ts` |
 | Google's own form elicitation is never auto-accepted | not implemented at all: the client declares no elicitation support, so such a call fails rather than being answered |
 
@@ -64,23 +68,43 @@ in `.dev.vars` and run `npm run worker:dev` (`wrangler dev`, port 8787).
 
 The dashboard at `/` and the JSON API under `/api/` are the control plane:
 
-- `GET /api/status`, `/api/transcript`, `/api/pending`, `/api/watches`
-- `POST /api/say`, `/api/motion`, `/api/event`, `/api/approve`, `/api/compact`, `/api/handoff`, `/api/halt`, `/api/resume`, `/api/watches/check`
+- `GET /api/status`, `/api/transcript`, `/api/pending`, `/api/watches`, `/api/tasks`
+- `POST /api/say` (optional `asTask: true`), `/api/tasks`, `/api/tasks/status`, `/api/motion`, `/api/event`, `/api/approve`, `/api/compact`, `/api/handoff`, `/api/halt`, `/api/resume`, `/api/watches/check`
+
+The dashboard shows the task KPI (`open_tasks`, `stale_tasks`,
+`ready_for_review_tasks`, and the latest `unanswered_threads`), lists active
+tasks with one-click complete/reopen buttons, and offers a "タスクとして依頼"
+checkbox on the chat box.
 
 Every API route requires `Authorization: Bearer $PISEN_TOKEN`. `/` (the
 dashboard shell, where the token is entered) and `/api/health` are public.
 
 ## What Pisen actually does
 
-- **Digest** — 07:00 local. Today's calendar plus every Unanswered thread, each
-  with who asked, what they need, and what Pisen recommends. Sent to the Owner.
-- **Sweep** — 17:00 local. Drafts replies for up to `limits.draftsPerSweep`
-  threads; anything ambiguous (money, contracts, legal, first contact, long
-  threads) is listed with the reason it was *not* drafted.
-- **Briefing** — on demand, for a meeting starting soon.
-- **Dreaming** — 23:30 local. Reads the Draft snapshots in `GoalDoc`, compares
-  them with the current draft or the Owner's actually sent reply, stores the
-  difference in Memory, and marks the snapshot reviewed.
+- **Tasks** — `TasksDoc` holds Owner request tasks with five statuses (`open`,
+  `waiting`, `ready_for_review`, `done`, `canceled`), bounded detail, source
+  (`owner` / `pisen`), optional `dueAt`, progress note, related thread/draft
+  ids, and limits from `config.tasks` (`maxOpen` 30, `staleHours` 24). The model
+  uses `create_task` / `read_task` / `update_task`; opening or waiting tasks
+  count toward `open_tasks`, and past-due or un-updated ones count toward
+  `stale_tasks`. The model can move tasks only among `open` / `waiting` /
+  `ready_for_review`; `done` / `canceled` park for Approval. `close_task` and
+  `update_task(status=done|canceled)` are governed by the shared `beforeTool`
+  hook, and no task delete tool exists.
+- **Digest** — 07:00 local. Today's calendar, unfinished/stale/review-pending
+  tasks, plus every Unanswered thread, each with who asked, what they need, and
+  what Pisen recommends. Sent to the Owner.
+- **Sweep** — 17:00 local. Advances one priority unfinished task within the
+  `dailyToolCalls` budget, records a progress note, and schedules a follow-up
+  when waiting; drafts replies for up to `limits.draftsPerSweep` threads.
+  Anything ambiguous (money, contracts, legal, first contact, long threads) is
+  listed with the reason it was *not* drafted.
+- **Briefing** — on demand, for a meeting starting soon; includes related
+  unfinished tasks.
+- **Dreaming** — 23:30 local. Reviews stale/reopened tasks and intake misses,
+  then reads the Draft snapshots in `GoalDoc`, compares them with the current
+  draft or the Owner's actually sent reply, stores the difference in Memory,
+  and marks the snapshot reviewed.
 - **Follow-ups** — `schedule_followup` stores a non-blocking reservation in
   `FollowupsDoc`; `list_followups` / `cancel_followup` and a prompt section make
   duplicates visible. The Worker's Lifecycle job queue arms one durable wake for
@@ -122,11 +146,13 @@ the drafts in Gmail are the evidence.
 
 The core emits structured Trace events for runs, model responses, tool calls,
 Approval requests/decisions, KPI samples, and failure reports. Events carry IDs,
-tool names, argument keys, and character counts rather than message bodies or
-tool arguments. The Worker logs them as structured JSON and keeps the newest 200
-in Durable Object storage. The Goal's KPI is
-counted deterministically from `gmail__search_threads` results
-(`kpi.unanswered_threads`).
+tool names, argument keys, and character counts rather than message bodies,
+task titles/details, or tool arguments. The Worker logs them as structured JSON
+and keeps the newest 200 in Durable Object storage. Task KPIs
+(`kpi.open_tasks`, `kpi.stale_tasks`, `kpi.ready_for_review_tasks`) are
+recomputed deterministically from `TasksDoc` on every task state change and
+stored with `GoalDoc.kpiHistory` (newest 30 samples); the secondary
+`kpi.unanswered_threads` is still counted from `gmail__search_threads` results.
 
 `npm run eval` runs the small trajectory dataset in `src/evals/` against a real
 model and the fake Gmail/Calendar tools. It checks the tools called, drafts
@@ -140,7 +166,7 @@ or an AI Gateway catalog id), not the OpenAI id from `pisen.config.json`.
 ## Verification
 
 ```bash
-npm test          # 79 tests, including a real process crash
+npm test          # 94 tests, including a real process crash
 npm run typecheck
 npm run worker:check   # wrangler deploy --dry-run
 ```
@@ -190,4 +216,4 @@ JSON file.
   three lenses, and what building this actually required.
 - [`GLOSSARY.md`](./GLOSSARY.md) — the words this project uses, and the ones it
   refuses to use.
-- [`docs/adr/`](./docs/adr) — sixteen decisions worth not re-litigating.
+- [`docs/adr/`](./docs/adr) — seventeen decisions worth not re-litigating, including [ADR-0015 task Goal and KPI](./docs/adr/0015-task-goal-and-kpi.md).

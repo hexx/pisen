@@ -9,7 +9,7 @@ import {
 } from "@earendil-works/pi-durable";
 import type { Report } from "@earendil-works/pi-durable";
 import type { PisenConfig } from "./config.ts";
-import type { InputKind } from "./documents.ts";
+import type { InputKind, TaskStatus } from "./documents.ts";
 import { countUnansweredThreads, isGoalKpiQuery, parseThreadsOutput } from "./kpi.ts";
 import type { Motion } from "./motions.ts";
 
@@ -83,9 +83,15 @@ export type TraceEvent =
 	| {
 			at: number;
 			kind: "kpi";
-			metric: "unanswered_threads";
+			metric:
+				| "unanswered_threads"
+				| "open_tasks"
+				| "stale_tasks"
+				| "ready_for_review_tasks";
 			value: number;
 			tool: string;
+			taskId?: string;
+			status?: TaskStatus;
 	  }
 	| {
 			at: number;

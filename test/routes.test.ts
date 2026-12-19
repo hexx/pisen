@@ -57,6 +57,8 @@ describe("the Owner's HTTP surface", () => {
 		const page = await (await call(runtime, "/", {}, null)).text();
 		expect(page).toContain("Pisen");
 		expect(page).toContain("/api/status");
+		expect(page).toContain("/api/tasks");
+		expect(page).toContain("タスクとして依頼");
 
 		expect((await call(runtime, "/api/status", {}, null)).status).toBe(401);
 		expect((await call(runtime, "/api/status", {}, "Bearer wrong")).status).toBe(401);
@@ -331,6 +333,133 @@ describe("watch control-plane routes", () => {
 			null,
 		);
 		expect(unauthorized.status).toBe(401);
+	});
+});
+
+describe("task control-plane routes", () => {
+	it("creates a task deterministically from /api/say asTask before the model sees it", async () => {
+		const { runtime } = await boot([{ text: "タスクを確認しました。" }]);
+		const say = await call(runtime, "/api/say", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ text: "請求書を送付する", steer: true, asTask: true }),
+		});
+		expect(say.status).toBe(202);
+		await waitForLines(runtime);
+
+		const listed = await call(runtime, "/api/tasks");
+		expect(listed.status).toBe(200);
+		const body = (await listed.json()) as {
+			tasks: Array<{ id: string; title: string; status: string; source: string }>;
+			kpi: { openTasks: number; staleTasks: number; readyForReviewTasks: number };
+		};
+		expect(body.tasks).toHaveLength(1);
+		expect(body.tasks[0]).toMatchObject({
+			title: "請求書を送付する",
+			status: "open",
+			source: "owner",
+		});
+		expect(body.kpi.openTasks).toBe(1);
+	});
+
+	it("creates, lists, completes, cancels, and reopens tasks through /api/tasks behind the usual guards", async () => {
+		const { runtime } = await boot([{ text: "ok" }]);
+		const payload = JSON.stringify({
+			title: "見積もりを確認する",
+			detail: "Aiko 向け",
+			dueAt: new Date(Date.now() + 60_000).toISOString(),
+		});
+
+		const unauthorized = await call(
+			runtime,
+			"/api/tasks",
+			{ method: "POST", headers: { "content-type": "application/json" }, body: payload },
+			null,
+		);
+		expect(unauthorized.status).toBe(401);
+		const crossOrigin = await call(runtime, "/api/tasks", {
+			method: "POST",
+			headers: { "content-type": "application/json", origin: "https://evil.example" },
+			body: payload,
+		});
+		expect(crossOrigin.status).toBe(403);
+		const wrongType = await call(runtime, "/api/tasks", {
+			method: "POST",
+			headers: { "content-type": "text/plain" },
+			body: payload,
+		});
+		expect(wrongType.status).toBe(415);
+		const missingTitle = await call(runtime, "/api/tasks", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ detail: "no title" }),
+		});
+		expect(missingTitle.status).toBe(400);
+
+		const created = await call(runtime, "/api/tasks", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: payload,
+		});
+		expect(created.status).toBe(200);
+		const createdBody = (await created.json()) as {
+			id: string;
+			task: { id: string; status: string; source: string };
+			kpi: { openTasks: number };
+		};
+		expect(createdBody.id).toBe("task-1");
+		expect(createdBody.task).toMatchObject({ id: "task-1", status: "open", source: "owner" });
+		expect(createdBody.kpi.openTasks).toBe(1);
+
+		const done = await call(runtime, "/api/tasks/status", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ taskId: "task-1", status: "done" }),
+		});
+		expect(done.status).toBe(200);
+		const doneBody = (await done.json()) as { task: { status: string }; kpi: { openTasks: number } };
+		expect(doneBody.task.status).toBe("done");
+		expect(doneBody.kpi.openTasks).toBe(0);
+
+		const reopened = await call(runtime, "/api/tasks/status", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ id: "task-1", status: "open" }),
+		});
+		expect(reopened.status).toBe(200);
+		const reopenedBody = (await reopened.json()) as { task: { status: string }; kpi: { openTasks: number } };
+		expect(reopenedBody.task.status).toBe("open");
+		expect(reopenedBody.kpi.openTasks).toBe(1);
+
+		const canceled = await call(runtime, "/api/tasks/status", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ taskId: "task-1", status: "canceled", note: "不要になった" }),
+		});
+		expect(canceled.status).toBe(200);
+		const canceledBody = (await canceled.json()) as { task: { status: string }; kpi: { openTasks: number } };
+		expect(canceledBody.task.status).toBe("canceled");
+		expect(canceledBody.kpi.openTasks).toBe(0);
+
+		const invalidStatus = await call(runtime, "/api/tasks/status", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ taskId: "task-1", status: "unknown" }),
+		});
+		expect(invalidStatus.status).toBe(400);
+		const missing = await call(runtime, "/api/tasks/status", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ taskId: "task-999", status: "done" }),
+		});
+		expect(missing.status).toBe(404);
+
+		const badAsTask = await call(runtime, "/api/say", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ text: "hi", asTask: "yes" }),
+		});
+		expect(badAsTask.status).toBe(400);
 	});
 });
 
