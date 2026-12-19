@@ -22,6 +22,15 @@ export type PisenConfig = {
 	limits: { draftsPerSweep: number; dailyToolCalls: number };
 	/** What makes a thread count toward the Goal. */
 	unanswered: { ageHours: number; excludeLabels: string[]; ignoreSenders: string[] };
+	/** Prompt-driven web site and RSS/Atom watch settings. */
+	watch: {
+		enabled: boolean;
+		maxWatches: number;
+		minIntervalMinutes: number;
+		maxBodyBytes: number;
+		/** Hosts explicitly trusted for add_watch/update_watch without an Approval. */
+		allowedHosts: string[];
+	};
 };
 
 /**
@@ -44,6 +53,13 @@ export const DEFAULT_CONFIG: PisenConfig = {
 		ageHours: 24,
 		excludeLabels: ["CATEGORY_PROMOTIONS", "CATEGORY_UPDATES", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"],
 		ignoreSenders: [],
+	},
+	watch: {
+		enabled: true,
+		maxWatches: 20,
+		minIntervalMinutes: 30,
+		maxBodyBytes: 512_000,
+		allowedHosts: [],
 	},
 };
 
@@ -95,6 +111,21 @@ function validate(config: PisenConfig): PisenConfig {
 		if (!Number.isInteger(value) || value <= 0) {
 			problems.push(`limits.${key}: 1以上の整数にしてください（${String(value)}）`);
 		}
+	}
+	for (const key of ["maxWatches", "minIntervalMinutes", "maxBodyBytes"] as const) {
+		const value = config.watch[key];
+		if (!Number.isInteger(value) || value <= 0) {
+			problems.push(`watch.${key}: 1以上の整数にしてください（${String(value)}）`);
+		}
+	}
+	if (typeof config.watch.enabled !== "boolean") {
+		problems.push(`watch.enabled: true または false にしてください（${String(config.watch.enabled)}）`);
+	}
+	if (
+		!Array.isArray(config.watch.allowedHosts) ||
+		config.watch.allowedHosts.some((host) => typeof host !== "string" || !host.trim())
+	) {
+		problems.push("watch.allowedHosts: 空でない文字列の配列にしてください");
 	}
 	if (!config.model.id.trim()) {
 		problems.push("model: id が必要です");

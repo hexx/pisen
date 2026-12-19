@@ -127,6 +127,16 @@ describe("the Owner's HTTP surface", () => {
 	});
 });
 
+async function waitFor<T>(probe: () => Promise<T | undefined>, timeoutMs = 4000): Promise<T> {
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		const value = await probe();
+		if (value !== undefined) return value;
+		if (Date.now() > deadline) throw new Error("timed out waiting for a condition");
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	}
+}
+
 type Line = { role: string; kind: string; text: string };
 
 async function waitForLines(runtime: PisenRuntime, timeoutMs = 4000): Promise<Line[]> {
@@ -230,6 +240,97 @@ describe("external event intake", () => {
 			}),
 		});
 		expect(oversized.status).toBe(400);
+	});
+});
+
+describe("watch control-plane routes", () => {
+	it("lists registered watches and runs the check endpoint behind the usual guards", async () => {
+		const { runtime } = await boot([
+			{
+				toolCalls: [
+					{
+						name: "add_watch",
+						arguments: {
+							name: "Example Feed",
+							url: "https://example.com/feed.xml",
+							condition: "新着があれば通知",
+							intervalMinutes: 60,
+						},
+					},
+				],
+			},
+			{ text: "登録しました。" },
+		]);
+		const say = await call(runtime, "/api/say", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ text: "監視を追加して" }),
+		});
+		expect(say.status).toBe(202);
+		const approval = await waitFor(async () => {
+			const body = (await (await call(runtime, "/api/pending")).json()) as {
+				pending: Array<{ taskId: string; tool: string }>;
+			};
+			return body.pending[0];
+		});
+		expect(approval.tool).toBe("add_watch");
+		const approved = await call(runtime, "/api/approve", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ taskId: approval.taskId, allow: true }),
+		});
+		expect(approved.status).toBe(200);
+		await waitFor(async () => {
+			return (await runtime.listWatches()).length === 1 ? true : undefined;
+		});
+		await waitForLines(runtime);
+
+		expect((await call(runtime, "/api/watches", {}, null)).status).toBe(401);
+		const listed = await call(runtime, "/api/watches");
+		expect(listed.status).toBe(200);
+		const body = (await listed.json()) as {
+			watches: Array<{ name: string; url: string; intervalMinutes: number }>;
+		};
+		expect(body.watches).toHaveLength(1);
+		expect(body.watches[0]).toMatchObject({
+			name: "Example Feed",
+			url: "https://example.com/feed.xml",
+			intervalMinutes: 60,
+		});
+
+		const checked = await call(runtime, "/api/watches/check", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ watchId: "does-not-exist", force: true }),
+		});
+		expect(checked.status).toBe(200);
+		expect(await checked.json()).toEqual({ checked: 0, submitted: 0, errors: 0 });
+
+		const invalid = await call(runtime, "/api/watches/check", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ force: "yes" }),
+		});
+		expect(invalid.status).toBe(400);
+
+		const primitiveBody = await call(runtime, "/api/watches/check", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: "null",
+		});
+		expect(primitiveBody.status).toBe(400);
+
+		const unauthorized = await call(
+			runtime,
+			"/api/watches/check",
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({}),
+			},
+			null,
+		);
+		expect(unauthorized.status).toBe(401);
 	});
 });
 

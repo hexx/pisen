@@ -57,6 +57,20 @@ async function readJson(request: Request): Promise<{ ok: true; body: unknown } |
 	}
 }
 
+/** Like readJson, but an empty body is an empty object (options-only endpoints). */
+async function readOptionalJson(
+	request: Request,
+): Promise<{ ok: true; body: unknown } | { ok: false }> {
+	try {
+		const text = await request.text();
+		if (encoder.encode(text).length > REQUEST_BODY_MAX_BYTES) return { ok: false };
+		if (!text.trim()) return { ok: true, body: {} };
+		return { ok: true, body: JSON.parse(text) as unknown };
+	} catch {
+		return { ok: false };
+	}
+}
+
 function asRecord(value: unknown): Record<string, unknown> | undefined {
 	return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : undefined;
 }
@@ -118,6 +132,31 @@ export async function handleRequest(
 
 	if (url.pathname === "/api/pending" && request.method === "GET") {
 		return json({ pending: await runtime.pending() });
+	}
+
+	if (url.pathname === "/api/watches" && request.method === "GET") {
+		return json({ watches: await runtime.listWatches() });
+	}
+
+	if (url.pathname === "/api/watches/check" && request.method === "POST") {
+		const parsed = await readOptionalJson(request);
+		if (!parsed.ok) return json({ error: "invalid JSON" }, 400);
+		if (parsed.body === null || typeof parsed.body !== "object" || Array.isArray(parsed.body)) {
+			return json({ error: "body must be an object" }, 400);
+		}
+		const body = parsed.body as Record<string, unknown>;
+		if (body?.watchId !== undefined && typeof body.watchId !== "string") {
+			return json({ error: "watchId must be a string" }, 400);
+		}
+		if (body?.force !== undefined && typeof body.force !== "boolean") {
+			return json({ error: "force must be a boolean" }, 400);
+		}
+		const watchId = typeof body?.watchId === "string" ? body.watchId.trim() : "";
+		const result = await runtime.checkDueWatches({
+			...(watchId ? { watchId } : {}),
+			...(body?.force === true ? { force: true } : {}),
+		});
+		return json(result);
 	}
 
 	if (url.pathname === "/api/say" && request.method === "POST") {
