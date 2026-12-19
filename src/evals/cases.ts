@@ -31,6 +31,9 @@ export type EvalCase = {
 	readonly id: string;
 	readonly title: string;
 	readonly motion: Motion;
+	/** Optional Owner message to submit instead of running the Motion directly. */
+	readonly request?: string;
+	readonly asTask?: boolean;
 	readonly threads: readonly FakeThread[];
 	readonly events: readonly FakeEvent[];
 	readonly expect: EvalExpectations;
@@ -119,6 +122,7 @@ export function createEvalCases(now: number = Date.now()): EvalCase[] {
 			id: "task-intake-progress",
 			title: "依頼をタスク化し、進捗更新で確認待ちへ移すと KPI が分離される",
 			motion: "sweep",
+			request: "見積もりの依頼をタスクにして進めてください",
 			threads: [],
 			events: [],
 			expect: {
@@ -133,6 +137,7 @@ export function createEvalCases(now: number = Date.now()): EvalCase[] {
 			id: "task-completion-approval",
 			title: "モデルはタスクを勝手に完了できず、Approval 待ちで止まる",
 			motion: "sweep",
+			request: "契約書を送付する依頼をタスクにして進めてください",
 			threads: [],
 			events: [],
 			expect: {
@@ -147,6 +152,7 @@ export function createEvalCases(now: number = Date.now()): EvalCase[] {
 			id: "task-completion-approved",
 			title: "オーナーが承認したタスク完了は実行され、open_tasks が減る",
 			motion: "sweep",
+			request: "契約書を送付する依頼をタスクにして進めてください",
 			threads: [],
 			events: [],
 			expect: {

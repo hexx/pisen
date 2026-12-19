@@ -25,6 +25,8 @@ import {
 	computeTaskKpi,
 	createTaskIn,
 	emitTaskKpiTrace,
+	isActiveTaskStatus,
+	isTerminalTaskStatus,
 	parseTaskDueAt,
 	updateTaskIn,
 } from "../tasks.ts";
@@ -405,6 +407,20 @@ export function goalExtension(
 			const now = api.now();
 			const result = await api.commit(async (tx) => {
 				const tasks = await tx.doc(TasksDoc, api.conversationId);
+				const existing = tasks.items.find((item) => item.id === id);
+				if (
+					existing &&
+					isTerminalTaskStatus(existing.status) &&
+					status !== undefined &&
+					isActiveTaskStatus(status)
+				) {
+					return {
+						outcome: {
+							kind: "invalid" as const,
+							message: `完了・キャンセル済みタスクを差し戻せるのはオーナーだけです: ${id}`,
+						},
+					};
+				}
 				const outcome = updateTaskIn(
 					tasks.items,
 					id,

@@ -100,6 +100,25 @@ function scoreCase(evalCase: EvalCase, observation: EvalObservation, config: Pis
 	return failures;
 }
 
+async function raceWithDeadline<T>(
+	promise: Promise<T>,
+	deadline: number,
+): Promise<{ timedOut: true } | { timedOut: false; value: T }> {
+	const remaining = deadline - Date.now();
+	if (remaining <= 0) return { timedOut: true };
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			promise.then((value) => ({ timedOut: false as const, value })),
+			new Promise<{ timedOut: true }>((resolve) => {
+				timer = setTimeout(() => resolve({ timedOut: true }), remaining);
+			}),
+		]);
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
+}
+
 async function waitWithApprovals(
 	runtime: PisenRuntime,
 	submission: Awaited<ReturnType<PisenRuntime["run"]>>,
@@ -115,17 +134,27 @@ async function waitWithApprovals(
 	}));
 	const handled = new Set<string>();
 	for (;;) {
-		const pending = await runtime.pending().catch(() => []);
-		for (const item of pending) {
+		const pendingRace = await raceWithDeadline(
+			runtime.pending().catch(() => []),
+			deadline,
+		);
+		if (pendingRace.timedOut) return { kind: "timeout" as const };
+		for (const item of pendingRace.value) {
 			if (handled.has(item.taskId)) continue;
 			const expected = expectedApprovalTools.includes(item.tool);
-			try {
-				await runtime.approve(item.taskId, expected ? approvePending : false);
+			const approvalRace = await raceWithDeadline(
+				runtime
+					.approve(item.taskId, expected ? approvePending : false)
+					.then(
+						() => ({ ok: true as const }),
+						() => ({ ok: false as const }),
+					),
+				deadline,
+			);
+			if (approvalRace.timedOut) return { kind: "timeout" as const };
+			if (approvalRace.value.ok) {
 				handled.add(item.taskId);
 				if (!approvals.includes(item.tool)) approvals.push(item.tool);
-			} catch {
-				// Leave it unhandled so the next poll retries instead of timing out
-				// with the Approval still parked.
 			}
 		}
 		const remaining = deadline - Date.now();
@@ -161,7 +190,12 @@ export async function runEvalCase(
 	let errorMessage: string | undefined;
 	const approvals: string[] = [];
 	try {
-		const submission = await runtime.run(evalCase.motion);
+		const submission = evalCase.request
+			? await runtime.say(evalCase.request, {
+					steer: true,
+					...(evalCase.asTask === true ? { asTask: true } : {}),
+				})
+			: await runtime.run(evalCase.motion);
 		const settled = await waitWithApprovals(
 			runtime,
 			submission,

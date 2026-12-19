@@ -192,7 +192,7 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
         taskBox.innerHTML = '<span class="meta">なし</span>';
       } else {
         taskBox.innerHTML = activeTasks.map(function (task) {
-          const due = task.dueAt ? " / 期限: " + esc(new Date(task.dueAt).toLocaleString("ja-JP")) : "";
+          const due = task.dueAt !== undefined ? " / 期限: " + esc(new Date(task.dueAt).toLocaleString("ja-JP")) : "";
           const note = task.lastProgressNote ? '<div class="meta">' + esc(task.lastProgressNote) + "</div>" : "";
           return '<div class="task"><div class="title">[' + esc(task.id) + "] " + esc(task.title) + '</div>' +
             '<div class="meta">status: ' + esc(task.status) + " / source: " + esc(task.source) + due + '</div>' + note +
