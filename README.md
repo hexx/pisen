@@ -75,7 +75,8 @@ The dashboard at `/` and the JSON API under `/api/` are the control plane:
 The dashboard shows the task KPI (`open_tasks`, `stale_tasks`,
 `ready_for_review_tasks`, and the latest `unanswered_threads`), lists active
 tasks with one-click complete/reopen buttons, and offers a "タスクとして依頼"
-checkbox on the chat box.
+checkbox on the chat box. The conversation feed is newest-first, with the
+compose box above it; the JSON transcript API still returns lines oldest-first.
 
 Every API route requires `Authorization: Bearer $PISEN_TOKEN`. `/` (the
 dashboard shell, where the token is entered) and `/api/health` are public.
