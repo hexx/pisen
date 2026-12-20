@@ -139,7 +139,8 @@ If you already minted a token before Google Tasks support was added, run
 `npm run google-auth` again and update `GOOGLE_REFRESH_TOKEN`: the old token has
 no Tasks scope, so the `tasks` MCP server cannot connect. Gmail and Calendar
 keep working until then — the Worker logs the optional `tasks` failure and omits
-its tools.
+its tools. The access-token cache and Tasks reconnect throttle are keyed by the
+refresh token fingerprint, so updating the secret invalidates both immediately.
 
 ---
 

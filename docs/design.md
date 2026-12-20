@@ -353,7 +353,7 @@ crashy: <harness>
 
 | 指標 | 値 | 確認方法 |
 | --- | --- | --- |
-| テスト | 104 件 / 20 ファイル、すべて green | `npm test` |
+| テスト | 108 件 / 20 ファイル、すべて green | `npm test` |
 | クラッシュ復帰 | 子プロセス `exit(9)` → 再起動で完了、副作用ツールは**1回だけ**実行 | `test/crash/crash.test.ts` |
 | 型チェック | Node 用 `tsconfig.json` と Worker 用 `tsconfig.worker.json` の両方でエラー0 | `npm run typecheck` |
 | ツール総数 | Pisen 独自 11（`pisen-tools` 2 / `followups` 3 / `memory` 4 / `goal` 2）＋ MCP 登録 35（提示29 / コードのみ6 / うち `replay: "safe"` 13） | `src/core/` |

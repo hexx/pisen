@@ -168,7 +168,7 @@ or an AI Gateway catalog id), not the OpenAI id from `pisen.config.json`.
 ## Verification
 
 ```bash
-npm test          # 104 tests, including a real process crash
+npm test          # 108 tests, including a real process crash
 npm run typecheck
 npm run worker:check   # wrangler deploy --dry-run
 ```
