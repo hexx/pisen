@@ -15,6 +15,8 @@ export interface ScriptedTurn {
 	toolCalls?: Array<{ name: string; arguments: JsonObject }>;
 	/** Force the stop reason; defaults to `toolUse` when the turn has tool calls, else `stop`. */
 	stopReason?: AssistantMessage["stopReason"];
+	/** Usage reported on the assistant message; omitted counters stay 0. */
+	usage?: Partial<Usage> & { cost?: Partial<Usage["cost"]> };
 }
 
 export interface ScriptedModel {
@@ -34,6 +36,14 @@ const FREE: Usage = {
 	totalTokens: 0,
 	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 };
+
+function usageFor(partial: ScriptedTurn["usage"]): Usage {
+	return {
+		...FREE,
+		...partial,
+		cost: { ...FREE.cost, ...(partial?.cost ?? {}) },
+	};
+}
 
 function messageFor(
 	model: Model<"openai-completions">,
@@ -58,7 +68,7 @@ function messageFor(
 		api: model.api,
 		provider: model.provider,
 		model: model.id,
-		usage: FREE,
+		usage: usageFor(turn.usage),
 		stopReason,
 		timestamp: Date.now(),
 	};

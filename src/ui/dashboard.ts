@@ -158,8 +158,7 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
         busyPill.textContent = "待機";
       }
       busyPill.className = "pill" + (status.failure && !status.busy ? " bad" : "");
-      const usage = status.usage || {};
-      document.getElementById("usage").textContent = (usage.totalTokens || 0).toLocaleString() + " tokens";
+      document.getElementById("usage").textContent = (status.usageTotalTokens || 0).toLocaleString() + " tokens";
 
       const pending = await (await fetch("/api/pending", { headers: headers() })).json();
       const box = document.getElementById("pending");
