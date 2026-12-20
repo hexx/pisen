@@ -2,6 +2,7 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import type { PisenRuntime } from "./core/runtime.ts";
 import type { Motion } from "./core/motions.ts";
 import { TaskInputError, TaskLimitError, isTaskStatus, parseTaskDueAt } from "./core/tasks.ts";
+import { totalTokens } from "./core/usage.ts";
 import { projectTranscript } from "./core/view.ts";
 import { DASHBOARD_HTML } from "./ui/dashboard.ts";
 
@@ -121,7 +122,8 @@ export async function handleRequest(
 	}
 
 	if (url.pathname === "/api/status" && request.method === "GET") {
-		return json({ ...(await runtime.status()), usage: await runtime.usage() });
+		const usage = await runtime.usage();
+		return json({ ...(await runtime.status()), usage, usageTotalTokens: totalTokens(usage) });
 	}
 
 	if (url.pathname === "/api/transcript" && request.method === "GET") {

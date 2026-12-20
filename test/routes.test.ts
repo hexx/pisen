@@ -65,6 +65,25 @@ describe("the Owner's HTTP surface", () => {
 		expect((await call(runtime, "/api/status")).status).toBe(200);
 	});
 
+	it("reports accumulated token usage from the Session ledger", async () => {
+		const { runtime } = await boot([
+			{ text: "ok", usage: { input: 100, output: 20, totalTokens: 120 } },
+		]);
+		const say = await call(runtime, "/api/say", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ text: "こんにちは" }),
+		});
+		expect(say.status).toBe(202);
+		await waitForLines(runtime);
+		const status = (await (await call(runtime, "/api/status")).json()) as {
+			usageTotalTokens: number;
+			usage: { models: Record<string, { totalTokens: number }> };
+		};
+		expect(status.usageTotalTokens).toBe(120);
+		expect(status.usage.models["scripted/scripted-turn"]?.totalTokens).toBe(120);
+	});
+
 	it("runs a Motion and shows it in the transcript", async () => {
 		const { runtime, google } = await boot([
 			{ toolCalls: [{ name: "gmail__search_threads", arguments: { query: "in:inbox" } }] },
