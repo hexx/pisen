@@ -75,6 +75,16 @@ describe("Pisen over pi-durable", () => {
 		await runtime.close();
 	});
 
+	it("reports a failed run in status instead of looking ignored", async () => {
+		const { runtime } = await openPisen([]);
+		const submission = await runtime.say("返事をして", { steer: true });
+		const settled = await submission.wait(BACKGROUND_CONTEXT);
+		expect(settled.status).toBe("unanswered");
+		const status = await runtime.status();
+		expect(status.failure?.reason).toBeTruthy();
+		await runtime.close();
+	});
+
 	it("does not run a tool while Pisen is halted", async () => {
 		const { google, runtime } = await openPisen([
 			{ toolCalls: [{ name: "gmail__create_draft", arguments: { to: "aiko@example.com", body: "hi" } }] },

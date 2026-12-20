@@ -3,7 +3,11 @@
  * an editable config file, so this allowlist is what stops a typo — or a hostile
  * edit — from shipping the bearer token somewhere else.
  */
-export const GOOGLE_MCP_HOSTS = new Set(["gmailmcp.googleapis.com", "calendarmcp.googleapis.com"]);
+export const GOOGLE_MCP_HOSTS = new Set([
+	"gmailmcp.googleapis.com",
+	"calendarmcp.googleapis.com",
+	"tasksmcp.googleapis.com",
+]);
 
 /** Parse a configured MCP URL and prove it is one Google's servers could own. */
 export function assertGoogleMcpUrl(raw: string): URL {

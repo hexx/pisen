@@ -18,6 +18,9 @@ import { settledSources } from "./mcp.ts";
 import { FollowupWake } from "./followups.ts";
 import { DurableTrace } from "./trace.ts";
 
+/** Minimum spacing between reconnect attempts for an optional Google MCP server (Tasks). */
+export const OPTIONAL_MCP_RETRY_MS = 60 * 60 * 1000;
+
 export interface Env {
 	AI: Ai;
 	Pisen: DurableObjectNamespace<Pisen>;
@@ -84,7 +87,12 @@ export class Pisen extends DurableObject<Env> {
 			harness: async ({ storage, context, instrument }) => {
 				const models = createModels();
 				models.setProvider(this.#ai.provider);
-				const sources = await settledSources(this.#mcp, await this.#connectGoogle()).catch((error) => {
+				const google = await this.#connectGoogle();
+				const sources = await settledSources(
+					this.#mcp,
+					[...google.required, ...google.optional],
+					{ optional: google.optional },
+				).catch((error) => {
 					console.error("[pisen] Google MCP source not ready; the next wake will retry", error);
 					throw error;
 				});
@@ -158,29 +166,70 @@ export class Pisen extends DurableObject<Env> {
 	/**
 	 * Register and connect each Google server on first open. `MCPClientManager`
 	 * persists the registrations, so a restored object skips this and only waits
-	 * for its connections.
+	 * for its connections. Gmail and Calendar are required; Tasks needs an extra
+	 * OAuth scope, so its failure is isolated and retried on a later wake.
 	 */
-	async #connectGoogle(): Promise<string[]> {
-		const servers: Array<[string, string]> = [
+	async #connectGoogle(): Promise<{ required: string[]; optional: string[] }> {
+		const required: Array<[string, string]> = [
 			["gmail", this.#config.mcp.gmail],
 			["calendar", this.#config.mcp.calendar],
 		];
-		const known = new Set(this.#mcp.listServers().map((server) => server.id));
-		for (const [id, url] of servers) {
+		const optional: Array<[string, string]> = [["tasks", this.#config.mcp.tasks]];
+		for (const [, url] of required) {
 			// Never hand the Google token to a host the config names but Google
 			// does not own.
 			assertGoogleMcpUrl(url);
-			if (known.has(id)) continue;
-			await this.#mcp.registerServer(id, { url, name: id, callbackUrl: this.#callbackUrl });
+		}
+		const known = new Set(this.#mcp.listServers().map((server) => server.id));
+		for (const [id, url] of required) {
+			await this.#connectGoogleServer(id, url, known);
+		}
+		for (const [id, url] of optional) {
+			if (this.#mcp.listTools({ serverId: id }).length > 0) continue;
+			const key = `pisen:mcp-attempt:${id}`;
+			const last = await this.ctx.storage.get<number>(key);
+			const now = Date.now();
+			if (last !== undefined && now - last < OPTIONAL_MCP_RETRY_MS) {
+				// A missing Tasks scope must not retry (and spend Google API calls)
+				// on every wake; the next hourly-or-later wake tries again.
+				continue;
+			}
+			await this.ctx.storage.put(key, now);
+			try {
+				assertGoogleMcpUrl(url);
+				await this.#connectGoogleServer(id, url, known, true);
+			} catch (error) {
+				console.error(
+					`[pisen] optional Google MCP server ${id} is not ready; continuing without it`,
+					error,
+				);
+			}
+		}
+		return {
+			required: required.map(([id]) => id),
+			optional: optional.map(([id]) => id),
+		};
+	}
+
+	async #connectGoogleServer(
+		id: string,
+		url: string,
+		known: Set<string>,
+		optional = false,
+	): Promise<void> {
+		if (!known.has(id)) {
+			await this.#mcp.registerServer(id, {
+				url,
+				name: id,
+				callbackUrl: this.#callbackUrl,
+				...(optional ? { retry: { maxAttempts: 1, baseDelayMs: 500, maxDelayMs: 1_000 } } : {}),
+			});
 		}
 		// A server that was registered but never discovered (its first attempt
 		// failed) is retried here rather than staying tool-less forever.
-		for (const [id] of servers) {
-			if (this.#mcp.listTools({ serverId: id }).length === 0) {
-				await this.#mcp.connectAndDiscover(id);
-			}
+		if (this.#mcp.listTools({ serverId: id }).length === 0) {
+			await this.#mcp.connectAndDiscover(id);
 		}
-		return servers.map(([id]) => id);
 	}
 
 	async fetch(request: Request): Promise<Response> {

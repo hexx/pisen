@@ -37,7 +37,7 @@ tool   gmail__create_draft: <harness>
 
 完成したものはこちらです（この記事のコードはすべて実際のリポジトリのものです）:
 
-- Gmail と Google Calendar に、**Google 公式の MCP サーバー**経由でアクセスする
+- Gmail と Google Calendar、Google Tasks に、**Google 公式の MCP サーバー**経由でアクセスする
 - 朝7時にダイジェストを自分宛に送り、夕方5時に未返信メールの下書きを作り、夜23:30に下書きと実際の返信の差分から学習する
 - 送信・削除・カレンダー招待・KPI に関わるラベル操作は、人間の承認（Approval）を経由させる
 - プロセスを**ツール実行中に kill しても**、再起動で続きから再開し、副作用を二重実行しない
@@ -112,12 +112,13 @@ Pi Durable は、ターミナル向けコーディングエージェント「Pi�
 
 ### 4.1 Google 公式 MCP だけを使い、接続先を固定する
 
-2026年11月24日、Google は Workspace AI Tools Addendum を公開し、**AI エージェントが Workspace にアクセスする場合は Google の公式 MCP サーバーを使うこと**を要求しました。コミュニティ製のラッパーは規約違反のリスクがあるため、Pisen は公式の2つだけを使います（[ADR-0003](adr/0003-google-official-mcp-only.md)）。
+2026年11月24日、Google は Workspace AI Tools Addendum を公開し、**AI エージェントが Workspace にアクセスする場合は Google の公式 MCP サーバーを使うこと**を要求しました。コミュニティ製のラッパーは規約違反のリスクがあるため、Pisen は公式の3つだけを使います（[ADR-0003](adr/0003-google-official-mcp-only.md)、[ADR-0017](adr/0017-google-tasks-as-external-service.md)）。
 
 - Gmail: `https://gmailmcp.googleapis.com/mcp/v1`
 - Calendar: `https://calendarmcp.googleapis.com/mcp/v1`
+- Tasks: `https://tasksmcp.googleapis.com/mcp/v1`
 
-設定ミスや改ざんで Google のアクセストークンが別ホストへ漏れないよう、`src/core/mcp/origins.ts` で接続先をこの2ホスト（HTTPS のみ）にホワイトリスト制限しています。また Google は動的クライアント登録（DCR）をサポートしないため、`scripts/google-auth.ts` でローカルから1回だけリフレッシュトークンを発行し、Worker 側の `GoogleOAuthProvider` がアクセストークンを更新・DO ストレージへキャッシュします。
+設定ミスや改ざんで Google のアクセストークンが別ホストへ漏れないよう、`src/core/mcp/origins.ts` で接続先をこの3ホスト（HTTPS のみ）にホワイトリスト制限しています。また Google は動的クライアント登録（DCR）をサポートしないため、`scripts/google-auth.ts` でローカルから1回だけリフレッシュトークンを発行し、Worker 側の `GoogleOAuthProvider` がアクセストークンを更新・DO ストレージへキャッシュします。
 
 ### 4.2 Fail-closed な露出ポリシー：分類外は登録しない
 
@@ -352,10 +353,10 @@ crashy: <harness>
 
 | 指標 | 値 | 確認方法 |
 | --- | --- | --- |
-| テスト | 71 件 / 18 ファイル、すべて green | `npm test` |
+| テスト | 104 件 / 20 ファイル、すべて green | `npm test` |
 | クラッシュ復帰 | 子プロセス `exit(9)` → 再起動で完了、副作用ツールは**1回だけ**実行 | `test/crash/crash.test.ts` |
 | 型チェック | Node 用 `tsconfig.json` と Worker 用 `tsconfig.worker.json` の両方でエラー0 | `npm run typecheck` |
-| ツール総数 | Pisen 独自 11（`pisen-tools` 2 / `followups` 3 / `memory` 4 / `goal` 2）＋ MCP 登録 27（提示21 / コードのみ6 / うち `replay: "safe"` 10） | `src/core/` |
+| ツール総数 | Pisen 独自 11（`pisen-tools` 2 / `followups` 3 / `memory` 4 / `goal` 2）＋ MCP 登録 35（提示29 / コードのみ6 / うち `replay: "safe"` 13） | `src/core/` |
 
 ### 測っていないこと・実際に踏んだ制約
 

@@ -16,10 +16,10 @@ export type PisenConfig = {
 		id: string;
 		thinkingLevel: ThinkingLevel;
 	};
-	mcp: { gmail: string; calendar: string };
+	mcp: { gmail: string; calendar: string; tasks: string };
 	/** Local times, `HH:MM`, in `timezone`. */
 	schedule: { digest: string; sweep: string; dreaming: string };
-	limits: { draftsPerSweep: number; dailyToolCalls: number };
+	limits: { draftsPerSweep: number; dailyToolCalls: number; followupsPerDay: number };
 	/** What makes a thread count toward the secondary KPI. */
 	unanswered: { ageHours: number; excludeLabels: string[]; ignoreSenders: string[] };
 	/** Task Goal limits: active task cap and the no-progress threshold for stale tasks. */
@@ -48,9 +48,10 @@ export const DEFAULT_CONFIG: PisenConfig = {
 	mcp: {
 		gmail: "https://gmailmcp.googleapis.com/mcp/v1",
 		calendar: "https://calendarmcp.googleapis.com/mcp/v1",
+		tasks: "https://tasksmcp.googleapis.com/mcp/v1",
 	},
 	schedule: { digest: "07:00", sweep: "17:00", dreaming: "23:30" },
-	limits: { draftsPerSweep: 10, dailyToolCalls: 200 },
+	limits: { draftsPerSweep: 10, dailyToolCalls: 200, followupsPerDay: 8 },
 	unanswered: {
 		ageHours: 24,
 		excludeLabels: ["CATEGORY_PROMOTIONS", "CATEGORY_UPDATES", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"],

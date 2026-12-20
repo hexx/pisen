@@ -22,6 +22,16 @@ const MODEL_TOOLS = new Set([
 	"calendar__search_events",
 	"calendar__suggest_time",
 	"calendar__create_event",
+	// Google Tasks are the Owner's external list, separate from Pisen Tasks.
+	// Every offered operation is reversible, so writes stay ungated here.
+	"tasks__list_task_lists",
+	"tasks__list_tasks",
+	"tasks__get_task",
+	"tasks__create_task",
+	"tasks__update_task",
+	"tasks__move_task",
+	"tasks__complete_task",
+	"tasks__uncomplete_task",
 ]);
 
 /**
@@ -72,6 +82,9 @@ const READ_ONLY_TOOLS = new Set([
 	"calendar__get_event",
 	"calendar__search_events",
 	"calendar__suggest_time",
+	"tasks__list_task_lists",
+	"tasks__list_tasks",
+	"tasks__get_task",
 ]);
 
 /**

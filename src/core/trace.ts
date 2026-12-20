@@ -24,6 +24,12 @@ export type TraceEvent =
 	  }
 	| {
 			at: number;
+			kind: "followup.suppressed";
+			count: number;
+			limit: number;
+	  }
+	| {
+			at: number;
 			kind: "run.end";
 			reason: "answer" | "terminate";
 			first: string;

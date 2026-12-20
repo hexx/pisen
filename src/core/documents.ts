@@ -186,16 +186,31 @@ export type Followup = {
 	createdAt: number;
 };
 
-export type FollowupsState = { items: Followup[] };
+export type FollowupsState = {
+	items: Followup[];
+	/** Local day (`YYYY-MM-DD`) whose automatic follow-up budget `fired` is counted against. */
+	day: string;
+	/** Follow-up runs already submitted on `day`; bounded by `limits.followupsPerDay`. */
+	fired: number;
+};
 
 /** Pending self-schedules, kept as a document so the host can arm one wake for the earliest one. */
 export const FollowupsDoc = defineDoc<FollowupsState>({
 	kind: "app.followups",
-	version: 1,
+	version: 2,
 	scope: "conversation",
 	history: "latest",
 	fork: "initial",
-	initial: () => ({ items: [] }),
+	initial: () => ({ items: [], day: "", fired: 0 }),
+	migrate: (value, fromVersion) => {
+		if (fromVersion >= 2) return value as unknown as FollowupsState;
+		const legacy = (value ?? {}) as Partial<FollowupsState>;
+		return {
+			items: Array.isArray(legacy.items) ? legacy.items : [],
+			day: typeof legacy.day === "string" ? legacy.day : "",
+			fired: typeof legacy.fired === "number" ? legacy.fired : 0,
+		};
+	},
 	checkpointWhen: () => false,
 });
 

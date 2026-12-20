@@ -20,6 +20,10 @@ _Avoid_: objective, mission
 One concrete request the Owner wants finished, tracked in `TasksDoc`. It has a title, bounded detail, source (`owner` or `pisen`), optional due time, progress note, and one of five statuses: `open`, `waiting`, `ready_for_review`, `done`, or `canceled`. The model may move a Task among the first three; `done` and `canceled` need the Owner's Approval. Tasks are never deleted by the model.
 _Avoid_: todo, ticket, job
 
+**Google Task**:
+One item in the Owner's own Google Tasks lists, reached through Google's official Tasks MCP server as an external service like Gmail or Calendar. It is not a Task: Google Tasks do not feed the Goal or KPI, and Pisen neither mirrors Tasks into Google Tasks nor imports Google Tasks as Tasks.
+_Avoid_: task, todo
+
 **Unanswered thread**:
 A Gmail thread the Owner is expected to answer — bulk mail, automated senders, and threads the Owner has dismissed are not counted — whose newest message is inbound and has gone without a reply for over 24 hours. It is the secondary KPI, not the whole Goal.
 _Avoid_: pending email, backlog, open thread
