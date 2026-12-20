@@ -29,9 +29,16 @@ The Worker registers Google Tasks as an optional MCP server (ADR-0017). MCP
 client failures are recorded and not retried automatically, but
 `connectAndDiscover()` bypasses that recorded failure. The Worker now attempts
 an unavailable optional server at most once per hour (persisted in DO storage as
-`pisen:mcp-attempt:<id>`) and registers it with `maxAttempts: 1`, so a missing
-Tasks scope does not spend Google API calls on every wake. Required Gmail and
-Calendar servers stay strict.
+`pisen:mcp-attempt:<id>:<token-fingerprint>`) and registers it with
+`maxAttempts: 1`, so a missing Tasks scope does not spend Google API calls on
+every wake. Required Gmail and Calendar servers stay strict.
+
+Both the retry key and the access-token cache (`google.access`) include a
+SHA-256 fingerprint of the current `GOOGLE_REFRESH_TOKEN`. Updating the secret
+therefore invalidates the stale access token and the retry throttle immediately,
+instead of waiting up to an hour. Optional connection failures now log the MCP
+settlement phase and error (or that authorization is required), rather than only
+reporting a source with zero tools.
 
 The dashboard's refresh loop also skips polls while the tab is hidden and
 polls every 10 seconds instead of every 4 seconds (it still refreshes

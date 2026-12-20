@@ -16,6 +16,15 @@ type ProviderDeps = {
 
 const CACHE_KEY = "google.access";
 const CACHE_SKEW_MS = 60_000;
+const encoder = new TextEncoder();
+
+/** Stable, non-secret fingerprint used to invalidate caches when the refresh token changes. */
+export async function tokenFingerprint(token: string): Promise<string> {
+	const digest = await crypto.subtle.digest("SHA-256", encoder.encode(token));
+	return [...new Uint8Array(digest).slice(0, 8)]
+		.map((byte) => byte.toString(16).padStart(2, "0"))
+		.join("");
+}
 
 export class GoogleOAuthProvider {
 	authUrl: string | undefined = undefined;
@@ -48,10 +57,15 @@ export class GoogleOAuthProvider {
 	}
 
 	async tokens() {
+		const fingerprint = await tokenFingerprint(this.#deps.refreshToken);
 		const cached = (await this.#deps.read(CACHE_KEY)) as
-			| { access: string; expires: number }
+			| { access: string; expires: number; fingerprint?: string }
 			| undefined;
-		if (cached && cached.expires > Date.now() + CACHE_SKEW_MS) {
+		if (
+			cached &&
+			cached.fingerprint === fingerprint &&
+			cached.expires > Date.now() + CACHE_SKEW_MS
+		) {
 			return { access_token: cached.access, token_type: "Bearer", expires_in: Math.floor((cached.expires - Date.now()) / 1000) };
 		}
 
@@ -70,7 +84,7 @@ export class GoogleOAuthProvider {
 		}
 		const json = (await response.json()) as { access_token: string; expires_in: number };
 		const expires = Date.now() + json.expires_in * 1000;
-		await this.#deps.write(CACHE_KEY, { access: json.access_token, expires });
+		await this.#deps.write(CACHE_KEY, { access: json.access_token, expires, fingerprint });
 		return { access_token: json.access_token, token_type: "Bearer", expires_in: json.expires_in };
 	}
 

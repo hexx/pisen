@@ -3,7 +3,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { Harness } from "@earendil-works/pi-durable";
 import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
-import { MCPClientManager } from "agents/mcp/client";
+import { MCPClientManager, type MCPServerSettlement } from "agents/mcp/client";
 import { createAI } from "agents/models/pi-ai";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { resolveConfig, type PisenConfig } from "../../core/config.ts";
@@ -13,7 +13,7 @@ import { createPisenRegistry } from "../../core/registry.ts";
 import { PisenRuntime, pisenHarnessSettings } from "../../core/runtime.ts";
 import { emitTrace, traceReportEvent } from "../../core/trace.ts";
 import { handleRequest } from "../../routes.ts";
-import { GoogleOAuthProvider } from "./google-provider.ts";
+import { GoogleOAuthProvider, tokenFingerprint } from "./google-provider.ts";
 import { settledSources } from "./mcp.ts";
 import { FollowupWake } from "./followups.ts";
 import { DurableTrace } from "./trace.ts";
@@ -48,6 +48,7 @@ export class Pisen extends DurableObject<Env> {
 	readonly #harness: PiHarness;
 	readonly #followupWake: FollowupWake;
 	readonly #callbackUrl: string;
+	readonly #refreshToken: string;
 	readonly #trace: DurableTrace;
 	#followupSync: Promise<void> = Promise.resolve();
 	readonly lifecycle: Lifecycle;
@@ -67,6 +68,7 @@ export class Pisen extends DurableObject<Env> {
 		};
 		this.#modelProvider = defaultModel.provider;
 		this.#callbackUrl = `${(env.PISEN_CALLBACK ?? "https://pisen.invalid").replace(/\/$/, "")}/oauth/callback`;
+		this.#refreshToken = env.GOOGLE_REFRESH_TOKEN;
 		this.#trace = new DurableTrace(this.ctx.storage);
 
 		this.#mcp = new MCPClientManager("pisen", "0.1.0", {
@@ -186,7 +188,7 @@ export class Pisen extends DurableObject<Env> {
 		}
 		for (const [id, url] of optional) {
 			if (this.#mcp.listTools({ serverId: id }).length > 0) continue;
-			const key = `pisen:mcp-attempt:${id}`;
+			const key = `pisen:mcp-attempt:${id}:${await tokenFingerprint(this.#refreshToken)}`;
 			const last = await this.ctx.storage.get<number>(key);
 			const now = Date.now();
 			if (last !== undefined && now - last < OPTIONAL_MCP_RETRY_MS) {
@@ -197,7 +199,16 @@ export class Pisen extends DurableObject<Env> {
 			await this.ctx.storage.put(key, now);
 			try {
 				assertGoogleMcpUrl(url);
-				await this.#connectGoogleServer(id, url, known, true);
+				const settlement = await this.#connectGoogleServer(id, url, known, true);
+				if (settlement?.state === "failed") {
+					console.error(
+						`[pisen] optional Google MCP server ${id} failed to connect (${settlement.phase}): ${settlement.error.slice(0, 300)}`,
+					);
+				} else if (settlement?.state === "authenticating") {
+					console.error(
+						`[pisen] optional Google MCP server ${id} requires authorization`,
+					);
+				}
 			} catch (error) {
 				console.error(
 					`[pisen] optional Google MCP server ${id} is not ready; continuing without it`,
@@ -216,7 +227,7 @@ export class Pisen extends DurableObject<Env> {
 		url: string,
 		known: Set<string>,
 		optional = false,
-	): Promise<void> {
+	): Promise<MCPServerSettlement | undefined> {
 		if (!known.has(id)) {
 			await this.#mcp.registerServer(id, {
 				url,
@@ -228,8 +239,9 @@ export class Pisen extends DurableObject<Env> {
 		// A server that was registered but never discovered (its first attempt
 		// failed) is retried here rather than staying tool-less forever.
 		if (this.#mcp.listTools({ serverId: id }).length === 0) {
-			await this.#mcp.connectAndDiscover(id);
+			return await this.#mcp.connectAndDiscover(id);
 		}
+		return undefined;
 	}
 
 	async fetch(request: Request): Promise<Response> {
