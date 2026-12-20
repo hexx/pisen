@@ -35,6 +35,8 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
   button.no { border-color:#7f3f3f; color:#f0a8a3; }
   textarea, input { width:100%; background:#141619; color:var(--ink); border:1px solid var(--line); border-radius:7px; padding:8px; font:inherit; }
   .row { display:flex; gap:8px; align-items:center; margin-top:8px; flex-wrap:wrap; }
+  .compose { margin-top:0; margin-bottom:14px; }
+  .compose-actions { margin-bottom:14px; }
   .pending { border:1px dashed #5a4b1a; border-radius:8px; padding:10px; margin-bottom:10px; }
   .task { border:1px solid var(--line); border-radius:8px; padding:9px; margin-bottom:8px; }
   .task .title { font-weight:600; }
@@ -61,20 +63,20 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
 <main>
   <section>
     <h2>会話</h2>
-    <div id="feed"></div>
-    <div class="row" style="margin-top:14px">
+    <div class="row compose">
       <textarea id="say" rows="2" placeholder="Pisen への指示（例: この下書きを送って）"></textarea>
     </div>
     <div class="row">
       <label class="check"><input type="checkbox" id="task-as" /> タスクとして依頼</label>
     </div>
-    <div class="row">
+    <div class="row compose-actions">
       <button data-motion="digest">ダイジェスト</button>
       <button data-motion="sweep">フォローアップ</button>
       <button data-motion="briefing">ブリーフィング</button>
       <button data-motion="dreaming">Dreaming</button>
       <button id="send" class="ok">送信</button>
     </div>
+    <div id="feed"></div>
   </section>
   <aside>
     <section>
@@ -214,9 +216,50 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
       }
 
       const transcript = await (await fetch("/api/transcript", { headers: headers() })).json();
-      document.getElementById("feed").innerHTML = (transcript.lines || []).map(function (line) {
-        return '<div class="line ' + esc(line.role) + '"><div class="meta">' + esc(line.kind) + " " + when(line.at) + "</div>" + esc(line.text) + "</div>";
+      const feed = document.getElementById("feed");
+      // Twitter-like order: newest entry at the top, lines within an entry keep their order.
+      // Follow new arrivals only while the reader is near the top; otherwise anchor the
+      // first visible line so prepended entries do not shift the reader's place.
+      const nearTop = feed.scrollTop <= 32;
+      const previousTop = feed.scrollTop;
+      const feedTop = feed.getBoundingClientRect().top;
+      let anchor = null;
+      if (!nearTop) {
+        const visible = Array.prototype.find.call(feed.querySelectorAll(".line"), function (el) {
+          return el.getBoundingClientRect().bottom > feedTop;
+        });
+        if (visible) anchor = { key: visible.dataset.line, offset: visible.getBoundingClientRect().top - feedTop };
+      }
+      const groups = [];
+      (transcript.lines || []).forEach(function (line) {
+        const last = groups[groups.length - 1];
+        if (last && last.id === line.id) {
+          last.lines.push(line);
+        } else {
+          groups.push({ id: line.id, lines: [line] });
+        }
+      });
+      groups.reverse();
+      feed.innerHTML = groups.map(function (group) {
+        return group.lines.map(function (line, lineIndex) {
+          const key = esc(group.id + ":" + lineIndex);
+          return '<div class="line ' + esc(line.role) + '" data-line="' + key + '"><div class="meta">' + esc(line.kind) + " " + when(line.at) + "</div>" + esc(line.text) + "</div>";
+        }).join("");
       }).join("");
+      if (nearTop) {
+        feed.scrollTop = 0;
+      } else if (anchor) {
+        const target = Array.prototype.find.call(feed.querySelectorAll(".line"), function (el) {
+          return el.dataset.line === anchor.key;
+        });
+        if (target) {
+          feed.scrollTop += (target.getBoundingClientRect().top - feedTop) - anchor.offset;
+        } else {
+          feed.scrollTop = previousTop;
+        }
+      } else {
+        feed.scrollTop = previousTop;
+      }
     } catch (error) {
       document.getElementById("busy").textContent = "接続できません";
     }
