@@ -15,6 +15,16 @@ export type FakeThread = {
 
 export type FakeEvent = { id: string; summary: string; start: string; end?: string; attendees: string[] };
 
+export type FakeTaskList = { id: string; title: string };
+export type FakeTask = {
+	id: string;
+	taskListId: string;
+	title: string;
+	notes?: string;
+	status: "needsAction" | "completed";
+	due?: string;
+};
+
 export type FakeCall = { tool: string; arguments: JsonObject };
 
 /**
@@ -28,12 +38,23 @@ export class FakeGoogle implements ToolSource {
 	readonly calls: FakeCall[] = [];
 	threads: FakeThread[] = [];
 	events: FakeEvent[] = [];
+	taskLists: FakeTaskList[] = [{ id: "~default", title: "My Tasks" }];
+	tasks: FakeTask[] = [];
 	drafts = new Map<string, { to: string; subject: string; body: string; threadId?: string }>();
 	sent: Array<{ to: string; subject: string; body?: string; draftId?: string }> = [];
 
-	constructor(fixtures: { threads?: FakeThread[]; events?: FakeEvent[] } = {}) {
+	constructor(
+		fixtures: {
+			threads?: FakeThread[];
+			events?: FakeEvent[];
+			taskLists?: FakeTaskList[];
+			tasks?: FakeTask[];
+		} = {},
+	) {
 		this.threads = fixtures.threads ?? [];
 		this.events = fixtures.events ?? [];
+		if (fixtures.taskLists) this.taskLists = fixtures.taskLists;
+		this.tasks = fixtures.tasks ?? [];
 	}
 
 	async list(): Promise<McpToolInfo[]> {
@@ -118,6 +139,73 @@ export class FakeGoogle implements ToolSource {
 			tool("gmail", "archive_thread", false, {
 				type: "object",
 				properties: { threadId: { type: "string" } },
+			}),
+			tool("tasks", "list_task_lists", true, {
+				type: "object",
+				properties: { pageSize: { type: "number" } },
+			}),
+			tool("tasks", "list_tasks", true, {
+				type: "object",
+				properties: { taskListId: { type: "string" }, status: { type: "string" } },
+			}),
+			tool("tasks", "get_task", true, {
+				type: "object",
+				properties: { taskListId: { type: "string" }, taskId: { type: "string" } },
+				required: ["taskId"],
+			}),
+			tool("tasks", "create_task", false, {
+				type: "object",
+				properties: {
+					taskListId: { type: "string" },
+					title: { type: "string" },
+					notes: { type: "string" },
+					due: { type: "string" },
+				},
+				required: ["title"],
+			}),
+			tool("tasks", "update_task", false, {
+				type: "object",
+				properties: {
+					taskListId: { type: "string" },
+					taskId: { type: "string" },
+					title: { type: "string" },
+					notes: { type: "string" },
+					due: { type: "string" },
+					status: { type: "string" },
+				},
+				required: ["taskId"],
+			}),
+			tool("tasks", "move_task", false, {
+				type: "object",
+				properties: { taskId: { type: "string" } },
+				required: ["taskId"],
+			}),
+			tool("tasks", "complete_task", false, {
+				type: "object",
+				properties: { taskListId: { type: "string" }, taskId: { type: "string" } },
+				required: ["taskId"],
+			}),
+			tool("tasks", "uncomplete_task", false, {
+				type: "object",
+				properties: { taskListId: { type: "string" }, taskId: { type: "string" } },
+				required: ["taskId"],
+			}),
+			// Deliberately not exposed: deletion and list management stay unclassified.
+			tool("tasks", "delete_task", false, {
+				type: "object",
+				properties: { taskId: { type: "string" } },
+			}),
+			tool("tasks", "undelete_task", false, {
+				type: "object",
+				properties: { taskId: { type: "string" } },
+			}),
+			tool("tasks", "create_task_list", false, {
+				type: "object",
+				properties: { title: { type: "string" } },
+			}),
+			tool("tasks", "update_task_list", false, {
+				type: "object",
+				properties: { taskListId: { type: "string" }, title: { type: "string" } },
 			}),
 		];
 	}
@@ -208,6 +296,61 @@ export class FakeGoogle implements ToolSource {
 			case "delete_event":
 				this.events = this.events.filter((event) => event.id !== args.eventId);
 				return text({ deleted: true });
+			case "list_task_lists":
+				return text({ taskLists: this.taskLists });
+			case "list_tasks": {
+				const taskListId = typeof args.taskListId === "string" && args.taskListId ? args.taskListId : "~default";
+				return text({
+					tasks: this.tasks.filter(
+						(task) =>
+							task.taskListId === taskListId &&
+							(typeof args.status !== "string" ||
+								args.status === "all" ||
+								task.status === args.status),
+					),
+				});
+			}
+			case "get_task": {
+				const taskListId = typeof args.taskListId === "string" && args.taskListId ? args.taskListId : "~default";
+				return text({ task: this.tasks.find((task) => task.taskListId === taskListId && task.id === args.taskId) ?? null });
+			}
+			case "create_task": {
+				const taskListId = typeof args.taskListId === "string" && args.taskListId ? args.taskListId : "~default";
+				const task: FakeTask = {
+					id: `gtask-${this.tasks.length + 1}`,
+					taskListId,
+					title: String(args.title ?? ""),
+					...(typeof args.notes === "string" ? { notes: args.notes } : {}),
+					status: "needsAction",
+					...(typeof args.due === "string" ? { due: args.due } : {}),
+				};
+				this.tasks.push(task);
+				return text(task);
+			}
+			case "update_task": {
+				const taskListId = typeof args.taskListId === "string" && args.taskListId ? args.taskListId : "~default";
+				const task = this.tasks.find((item) => item.taskListId === taskListId && item.id === args.taskId);
+				if (!task) return text({ error: "task not found" });
+				if (typeof args.title === "string") task.title = args.title;
+				if (typeof args.notes === "string") task.notes = args.notes;
+				if (typeof args.due === "string") task.due = args.due;
+				if (args.status === "completed" || args.status === "needsAction") task.status = args.status;
+				return text(task);
+			}
+			case "move_task":
+				return text({ ok: true });
+			case "complete_task": {
+				const taskListId = typeof args.taskListId === "string" && args.taskListId ? args.taskListId : "~default";
+				const task = this.tasks.find((item) => item.taskListId === taskListId && item.id === args.taskId);
+				if (task) task.status = "completed";
+				return text(task ?? { error: "task not found" });
+			}
+			case "uncomplete_task": {
+				const taskListId = typeof args.taskListId === "string" && args.taskListId ? args.taskListId : "~default";
+				const task = this.tasks.find((item) => item.taskListId === taskListId && item.id === args.taskId);
+				if (task) task.status = "needsAction";
+				return text(task ?? { error: "task not found" });
+			}
 			default:
 				return {
 					content: [{ type: "text", text: `unknown tool: ${name}` }],

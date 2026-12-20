@@ -140,12 +140,24 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
   }
 
   async function refresh() {
+    // Do not spend five API requests every few seconds while the tab is hidden.
+    if (document.hidden) return;
     try {
       const status = await (await fetch("/api/status", { headers: headers() })).json();
       const halted = document.getElementById("halted");
       halted.textContent = status.halted ? "停止中" : "稼働";
       halted.className = "pill" + (status.halted ? " bad" : "");
-      document.getElementById("busy").textContent = status.busy ? "実行中" : "待機";
+      const busyPill = document.getElementById("busy");
+      if (status.busy) {
+        busyPill.textContent = "実行中";
+      } else if (status.queued) {
+        busyPill.textContent = "待機（" + status.queued + "件待ち）";
+      } else if (status.failure) {
+        busyPill.textContent = "前回失敗: " + status.failure.reason;
+      } else {
+        busyPill.textContent = "待機";
+      }
+      busyPill.className = "pill" + (status.failure && !status.busy ? " bad" : "");
       const usage = status.usage || {};
       document.getElementById("usage").textContent = (usage.totalTokens || 0).toLocaleString() + " tokens";
 
@@ -252,7 +264,10 @@ export const DASHBOARD_HTML = String.raw`<!doctype html>
   });
 
   refresh();
-  setInterval(refresh, 4000);
+  setInterval(refresh, 10000);
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) refresh();
+  });
 })();
 </script>
 </body>

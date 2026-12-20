@@ -1,10 +1,11 @@
 # Connecting Pisen to Google
 
-Pisen talks to Gmail and Calendar only through Google's own Workspace MCP
-servers ([ADR-0003](./adr/0003-google-official-mcp-only.md)):
+Pisen talks to Gmail, Calendar, and Tasks only through Google's own Workspace
+MCP servers ([ADR-0003](./adr/0003-google-official-mcp-only.md)):
 
 - `https://gmailmcp.googleapis.com/mcp/v1`
 - `https://calendarmcp.googleapis.com/mcp/v1`
+- `https://tasksmcp.googleapis.com/mcp/v1`
 
 They authenticate with OAuth 2.0 and require an OAuth client that Google
 classifies as an AI agent. There is no dynamic client registration, so this is a
@@ -39,19 +40,20 @@ Checkpoint: the project is selected in the console's project picker.
 
 ## 2. Enable both the product APIs and the MCP services
 
-Gmail needs its normal API **and** its MCP service; Calendar needs only its MCP
-service.
+Gmail needs its normal API **and** its MCP service; Calendar and Tasks need only
+their MCP services.
 
 ```bash
 gcloud services enable \
   gmail.googleapis.com \
   gmailmcp.googleapis.com \
   calendarmcp.googleapis.com \
+  tasksmcp.googleapis.com \
   --project=YOUR_PROJECT_ID
 ```
 
-Checkpoint: `gcloud services list --enabled --project=YOUR_PROJECT_ID | grep -E 'gmail|calendarmcp'`
-lists all three.
+Checkpoint: `gcloud services list --enabled --project=YOUR_PROJECT_ID | grep -E 'gmail|calendarmcp|tasksmcp'`
+lists all four.
 
 ---
 
@@ -77,9 +79,11 @@ https://www.googleapis.com/auth/calendar.calendarlist.readonly
 https://www.googleapis.com/auth/calendar.events.freebusy
 https://www.googleapis.com/auth/calendar.events.readonly
 https://www.googleapis.com/auth/calendar.events
+https://www.googleapis.com/auth/tasks.readonly
+https://www.googleapis.com/auth/tasks
 ```
 
-Checkpoint: all seven scopes appear in the Data Access table, and your address
+Checkpoint: all nine scopes appear in the Data Access table, and your address
 appears under Test users.
 
 > **Token lifetime trap.** While the publishing status is **Testing**, Google
@@ -130,6 +134,12 @@ Checkpoint: the browser says "Pisen の認可が完了しました", the command
 If Google shows `invalid_grant` later, the refresh token is gone (revoked, or the
 7-day Testing expiry). Remove Pisen at <https://myaccount.google.com/permissions>
 and run `npm run google-auth` again.
+
+If you already minted a token before Google Tasks support was added, run
+`npm run google-auth` again and update `GOOGLE_REFRESH_TOKEN`: the old token has
+no Tasks scope, so the `tasks` MCP server cannot connect. Gmail and Calendar
+keep working until then — the Worker logs the optional `tasks` failure and omits
+its tools.
 
 ---
 
@@ -183,14 +193,17 @@ If instead you see `403` / "caller does not have permission":
 2. A scope is missing (step 3).
 3. `gmailmcp.googleapis.com` is not enabled (step 2).
 
+For Google Tasks, check `tasksmcp.googleapis.com` is enabled and the refresh
+token was minted after the `tasks` scopes were added.
+
 ---
 
 ## Checklist
 
 - [ ] Project created and selected
-- [ ] `gmail.googleapis.com`, `gmailmcp.googleapis.com`, `calendarmcp.googleapis.com` enabled
+- [ ] `gmail.googleapis.com`, `gmailmcp.googleapis.com`, `calendarmcp.googleapis.com`, `tasksmcp.googleapis.com` enabled
 - [ ] Consent screen configured, your address is a test user
-- [ ] Seven scopes added under Data Access
+- [ ] Nine scopes added under Data Access
 - [ ] Publishing status is **In production** (otherwise refresh tokens last 7 days)
 - [ ] Web application client created with **Use this client for an AI-powered agent**
 - [ ] `npm run google-auth` completed, `.pisen/worker-tokens.json` written

@@ -89,6 +89,30 @@ describe("Steer while work is in flight", () => {
 		await runtime.close();
 	});
 
+	it("joins all queued Owner messages at the same boundary", async () => {
+		const google = new SlowSearchGoogle();
+		const { runtime, scripted } = await openPisen(google, [
+			{ toolCalls: [{ name: "gmail__search_threads", arguments: { query: "in:inbox" } }] },
+			{ text: "まとめて反映しました。" },
+		]);
+
+		const first = await runtime.say("最初の依頼", { steer: true });
+		await google.searchStarted;
+		const second = await runtime.say("2番目の依頼", { steer: true });
+		const third = await runtime.say("3番目の依頼", { steer: true });
+		google.release();
+
+		for (const submission of [first, second, third]) {
+			const settled = await submission.wait(BACKGROUND_CONTEXT);
+			expect(settled.status).toBe("done");
+		}
+		expect(scripted.consumed()).toBe(2);
+		const secondRequest = JSON.stringify(scripted.requests[1]);
+		expect(secondRequest).toContain("2番目の依頼");
+		expect(secondRequest).toContain("3番目の依頼");
+		await runtime.close();
+	});
+
 	it("keeps a steer while an Approval is parked, and applies it after approval", async () => {
 		const google = new FakeGoogle(defaultFixtures());
 		const { runtime, scripted } = await openPisen(google, [

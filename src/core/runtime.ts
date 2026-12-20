@@ -3,6 +3,8 @@ import type { Context } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai/models";
 import {
 	Harness,
+	InboxDoc,
+	LiveDoc,
 	type Conversation,
 	type HarnessSettings,
 	type JsonObject,
@@ -11,7 +13,7 @@ import {
 	type Submission,
 	type Wake,
 } from "@earendil-works/pi-durable";
-import type { PisenConfig } from "./config.ts";
+import { todayIn, type PisenConfig } from "./config.ts";
 import {
 	ApprovalDecision,
 	ControlDoc,
@@ -80,6 +82,12 @@ export type PisenRuntimeOptions = {
 export function pisenHarnessSettings(base?: HarnessSettings): HarnessSettings {
 	return {
 		...(base ?? {}),
+		// Owner messages are steers: placing all queued steers at the next
+		// boundary ensures a burst of chats is not processed one per turn.
+		steeringMode: base?.steeringMode ?? "all",
+		// A failed run (for example a model error) must not strand chats queued
+		// behind it until some future input wakes the conversation.
+		afterFailedRun: base?.afterFailedRun ?? "continue",
 		compaction: {
 			enabled: true,
 			reserveTokens: 16_384,
@@ -449,21 +457,30 @@ export class PisenRuntime {
 	}
 
 	/**
-	 * Atomically remove and fire every follow-up due at `now`. Halted work stays
+	 * Atomically remove and fire the follow-ups due at `now`. Halted work stays
 	 * reserved (ADR-0015); each fired item becomes an `app.followup` input.
+	 * `limits.followupsPerDay` bounds automatic follow-up runs so a chain of
+	 * self-rescheduling reminders cannot call the model indefinitely; excess due
+	 * items are consumed rather than left due to hot-loop the wake job.
 	 */
 	async fireDueFollowups(now: number = Date.now()): Promise<number> {
 		const root = await this.root();
-		const due = await root.commit<Followup[]>(async (tx) => {
+		const day = todayIn(this.#config.timezone, now);
+		const limit = this.#config.limits.followupsPerDay;
+		const selection = await root.commit<{ due: Followup[]; suppressed: number }>(async (tx) => {
 			const control = await tx.doc(ControlDoc, root.id);
-			if (control.halted) return [];
+			if (control.halted) return { due: [], suppressed: 0 };
 			const followups = await tx.doc(FollowupsDoc, root.id);
-			const fired: Followup[] = [];
+			if (followups.day !== day) {
+				followups.day = day;
+				followups.fired = 0;
+			}
+			const dueItems: Followup[] = [];
 			for (let index = followups.items.length - 1; index >= 0; index -= 1) {
 				const item = followups.items[index];
 				if (item && item.at <= now) {
 					followups.items.splice(index, 1);
-					fired.push({
+					dueItems.push({
 						id: item.id,
 						at: item.at,
 						note: item.note,
@@ -471,9 +488,21 @@ export class PisenRuntime {
 					});
 				}
 			}
-			fired.sort((a, b) => a.at - b.at);
-			return fired;
+			dueItems.sort((a, b) => a.at - b.at);
+			const budget = Math.max(0, limit - followups.fired);
+			const due = dueItems.slice(0, budget);
+			followups.fired += due.length;
+			return { due, suppressed: dueItems.length - due.length };
 		}, this.#context);
+		const due = selection.due;
+		if (selection.suppressed > 0) {
+			await emitTrace(this.#onTrace, {
+				at: Date.now(),
+				kind: "followup.suppressed",
+				count: selection.suppressed,
+				limit,
+			});
+		}
 		let submitted = 0;
 		try {
 			for (const item of due) {
@@ -500,17 +529,25 @@ export class PisenRuntime {
 			}
 		} catch (error) {
 			// Best-effort restore of items not yet handed to the conversation; a
-			// failed dispatch must not silently drop pending reminders.
+			// failed dispatch must not silently drop pending reminders. Roll back
+			// their daily budget charge so restored items are not suppressed later.
 			const remaining = due.slice(submitted);
 			if (remaining.length > 0) {
 				await root
 					.commit(async (tx) => {
 						const followups = await tx.doc(FollowupsDoc, root.id);
 						const present = new Set(followups.items.map((item) => item.id));
+						let restored = 0;
 						for (const item of remaining) {
-							if (!present.has(item.id)) followups.items.push(item);
+							if (!present.has(item.id)) {
+								followups.items.push(item);
+								restored += 1;
+							}
 						}
 						followups.items.sort((a, b) => a.at - b.at);
+						if (followups.day === day) {
+							followups.fired = Math.max(0, followups.fired - restored);
+						}
 					}, this.#context)
 					.catch(() => undefined);
 			}
@@ -933,10 +970,20 @@ export class PisenRuntime {
 		}
 	}
 
-	async status(): Promise<{ halted: boolean; reason: string | null; busy: boolean; pending: number }> {
+	async status(): Promise<{
+		halted: boolean;
+		reason: string | null;
+		busy: boolean;
+		pending: number;
+		queued: number;
+		failure?: { reason: string; detail?: string };
+	}> {
 		const root = await this.root();
 		const control = await this.#harness.snapshot(ControlDoc, root.id, this.#context);
+		const live = await this.#harness.snapshot(LiveDoc, root.id, this.#context);
+		const inbox = await this.#harness.snapshot(InboxDoc, root.id, this.#context);
 		const pending = await this.pending();
+		const failure = live?.runFailure;
 		return {
 			halted: control?.halted ?? false,
 			reason: control?.reason ?? null,
@@ -944,6 +991,15 @@ export class PisenRuntime {
 				(task) => task.state.kind === "running",
 			),
 			pending: pending.length,
+			queued: inbox?.items.length ?? 0,
+			...(failure
+				? {
+						failure: {
+							reason: failure.reason,
+							...(failure.detail ? { detail: failure.detail.slice(0, 300) } : {}),
+						},
+					}
+				: {}),
 		};
 	}
 

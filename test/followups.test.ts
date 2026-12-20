@@ -11,7 +11,10 @@ const OWNER = "owner@example.com";
 
 async function openPisen(
 	turns: ScriptedTurn[],
-	options: { onFollowupsChanged?: (nextAt: number | undefined) => void | Promise<void> } = {},
+	options: {
+		onFollowupsChanged?: (nextAt: number | undefined) => void | Promise<void>;
+		followupsPerDay?: number;
+	} = {},
 ) {
 	const google = new FakeGoogle(defaultFixtures());
 	const scripted = scriptedModel(turns);
@@ -19,6 +22,7 @@ async function openPisen(
 		config: resolveConfig({
 			owner: { name: "Hexx", email: OWNER },
 			model: { id: "scripted-turn" },
+			...(options.followupsPerDay ? { limits: { followupsPerDay: options.followupsPerDay } } : {}),
 		}),
 		models: scripted.models,
 		storage: new MemoryStorage(),
@@ -209,6 +213,43 @@ describe("non-blocking follow-ups", () => {
 		expect(after?.items).toHaveLength(1);
 		const transcript = JSON.stringify(await runtime.transcript(100));
 		expect(transcript).toContain(existingId!);
+		await runtime.close();
+	});
+
+	it("caps automatic follow-up runs per day and consumes excess due items", async () => {
+		const base = Date.now();
+		const first = base + 60_000;
+		const second = base + 120_000;
+		const { runtime } = await openPisen(
+			[
+				{
+					toolCalls: [
+						{
+							name: "schedule_followup",
+							arguments: { at: new Date(first).toISOString(), note: "1件目" },
+						},
+						{
+							name: "schedule_followup",
+							arguments: { at: new Date(second).toISOString(), note: "2件目" },
+						},
+					],
+				},
+				{ text: "2件予約しました。" },
+				{ text: "1件だけ処理しました。" },
+			],
+			{ followupsPerDay: 1 },
+		);
+		await runtime
+			.say("2件予約して", { steer: true })
+			.then((submission) => submission.wait(BACKGROUND_CONTEXT));
+
+		expect(await runtime.fireDueFollowups(second + 1_000)).toBe(1);
+		await waitForTranscriptText(runtime, "1件だけ処理しました。");
+		const root = await runtime.root();
+		const state = await runtime.harness.snapshot(FollowupsDoc, root.id, BACKGROUND_CONTEXT);
+		expect(state?.items).toEqual([]);
+		expect(state?.fired).toBe(1);
+		expect(await runtime.nextFollowupAt()).toBeUndefined();
 		await runtime.close();
 	});
 

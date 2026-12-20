@@ -14,6 +14,8 @@ const SCOPES = [
 	"https://www.googleapis.com/auth/calendar.events.freebusy",
 	"https://www.googleapis.com/auth/calendar.events.readonly",
 	"https://www.googleapis.com/auth/calendar.events",
+	"https://www.googleapis.com/auth/tasks.readonly",
+	"https://www.googleapis.com/auth/tasks",
 ];
 
 const AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";

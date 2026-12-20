@@ -44,21 +44,32 @@ export class WorkerToolSource implements ToolSource {
 }
 
 /**
- * Wait for restored connections before the harness reads the tool list. A server
- * with no tools is not silently skipped: throwing makes the harness factory fail,
- * and pi retries it on the next operation, so a slow connection does not leave
- * the registry permanently missing Gmail.
+ * Wait for restored connections before the harness reads the tool list. A
+ * required server with no tools is not silently skipped: throwing makes the
+ * harness factory fail, and pi retries it on the next operation, so a slow
+ * connection does not leave the registry permanently missing Gmail. Optional
+ * servers (Google Tasks, which needs an extra OAuth scope) are omitted until a
+ * later wake connects them, so they cannot take down Gmail and Calendar.
  */
 export async function settledSources(
 	mcp: MCPClientManager,
 	servers: readonly string[],
+	options: { optional?: readonly string[] } = {},
 ): Promise<WorkerToolSource[]> {
 	await mcp.waitForConnections({ timeout: 10_000 }).catch(() => undefined);
-	const sources = servers.map((server) => new WorkerToolSource(mcp, server));
-	for (const source of sources) {
-		if ((await source.list()).length === 0) {
-			throw new Error(`${source.id} の MCP ツールがまだ読めません。次回の操作で再試行します。`);
+	const optional = new Set(options.optional ?? []);
+	const sources: WorkerToolSource[] = [];
+	for (const server of servers) {
+		const source = new WorkerToolSource(mcp, server);
+		if ((await source.list()).length > 0) {
+			sources.push(source);
+			continue;
 		}
+		if (optional.has(server)) {
+			console.error(`[pisen] optional MCP server ${server} is not ready; continuing without it`);
+			continue;
+		}
+		throw new Error(`${source.id} の MCP ツールがまだ読めません。次回の操作で再試行します。`);
 	}
 	return sources;
 }

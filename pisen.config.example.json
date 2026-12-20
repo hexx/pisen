@@ -11,7 +11,8 @@
   },
   "mcp": {
     "gmail": "https://gmailmcp.googleapis.com/mcp/v1",
-    "calendar": "https://calendarmcp.googleapis.com/mcp/v1"
+    "calendar": "https://calendarmcp.googleapis.com/mcp/v1",
+    "tasks": "https://tasksmcp.googleapis.com/mcp/v1"
   },
   "schedule": {
     "digest": "07:00",
@@ -20,7 +21,8 @@
   },
   "limits": {
     "draftsPerSweep": 10,
-    "dailyToolCalls": 200
+    "dailyToolCalls": 200,
+    "followupsPerDay": 8
   },
   "unanswered": {
     "ageHours": 24,

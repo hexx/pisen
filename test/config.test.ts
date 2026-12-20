@@ -23,6 +23,7 @@ describe("config", () => {
 	it("refuses a config that would fail later", () => {
 		expect(() => resolveConfig({ timezone: "Mars/Olympus" })).toThrow(/timezone/);
 		expect(() => resolveConfig({ limits: { dailyToolCalls: 0 } })).toThrow(/limits\.dailyToolCalls/);
+		expect(() => resolveConfig({ limits: { followupsPerDay: 0 } })).toThrow(/limits\.followupsPerDay/);
 		expect(() => resolveConfig({ schedule: { digest: "7am" } })).toThrow(/schedule\.digest/);
 		expect(() => resolveConfig({ owner: { email: "not-an-address" } })).toThrow(/owner\.email/);
 		expect(() => resolveConfig({ mcp: { gmail: "http://gmailmcp.googleapis.com/x" } })).toThrow(/https/);
@@ -33,6 +34,11 @@ describe("config", () => {
 		expect(() => resolveConfig({ tasks: { staleHours: 0 } })).toThrow(/tasks\.staleHours/);
 		expect(() => resolveConfig({ tasks: null })).toThrow(/tasks/);
 		expect(() => resolveConfig({ tasks: { staleHours: "24" } })).toThrow(/tasks\.staleHours/);
+	});
+
+	it("defaults the Google Tasks MCP endpoint", () => {
+		expect(DEFAULT_CONFIG.mcp.tasks).toBe("https://tasksmcp.googleapis.com/mcp/v1");
+		expect(() => resolveConfig({ mcp: { tasks: "http://tasksmcp.googleapis.com/mcp/v1" } })).toThrow(/https/);
 	});
 
 	it("defaults and merges task limits", () => {

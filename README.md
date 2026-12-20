@@ -1,6 +1,6 @@
 # pisen
 
-**Pisen** — a persistent personal agent for Gmail and Google Calendar, built on
+**Pisen** — a persistent personal agent for Gmail, Google Calendar, and Google Tasks, built on
 [Pi Durable](https://www.npmjs.com/package/@earendil-works/pi-durable) and the
 [Cloudflare Agents SDK](https://developers.cloudflare.com/agents/).
 
@@ -39,10 +39,11 @@ process inside a tool call; production runs in a Durable Object.
 | Creating a calendar event is allowed, but inviting attendees needs an Approval | the same hook, via `needsApproval()` |
 | Label changes touching `INBOX` or `config.unanswered.excludeLabels` need an Approval | the same hook and `pending()`, via `mutatesGoalLabels()` |
 | Halting and Approval decisions | the same hook, read from documents on every call; `halt()` also aborts running and parked tasks |
-| The daily tool-call budget and drafts-per-day cap | atomic reservations in `src/core/budget.ts` and `src/core/mcp/bridge.ts` (a hook cannot write a document) |
+| The daily tool-call budget, drafts-per-day cap, and automatic follow-up runs per day | atomic reservations in `src/core/budget.ts` and `src/core/mcp/bridge.ts`, and the `FollowupsDoc` day counter in `src/core/runtime.ts` |
 | Unknown MCP tools are not registered | `isRegistrableTool()` in `src/core/mcp/exposure.ts` |
 | Adding a watch or changing its URL needs an Approval unless the host is in `config.watch.allowedHosts` | the same hook and `pending()`, via `mutatesWatchUrl()` |
 | Marking a task `done` or `canceled` (`close_task`, or `update_task` with a terminal status) needs an Approval; task deletion is not offered | the same hook and `pending()`, via `closesTask()` in `src/core/mcp/exposure.ts` |
+| Google Tasks reads and reversible task writes are offered without an Approval; deletion and task-list management are not registered; an unavailable Tasks server is omitted without breaking Gmail/Calendar and retried at most hourly | `MODEL_TOOLS` / `READ_ONLY_TOOLS` in `src/core/mcp/exposure.ts`, and the optional `tasks` source in `src/hosts/worker/` |
 | `POST /api/say` with `asTask: true` records an `open` / `owner` task before the model sees the message; `POST /api/tasks` and `POST /api/tasks/status` let the Owner create or finish/reopen tasks directly | `PisenRuntime.addTask()` / `setTaskStatus()` in `src/core/runtime.ts` and the guarded routes in `src/routes.ts` |
 | Watch fetches allow only safe public `https` URLs, revalidate redirects, send no auth headers, and bound body size/time | `assertSafeWatchUrl()` / `fetchWatchTarget()` in `src/core/watch.ts` |
 | Google's own form elicitation is never auto-accepted | not implemented at all: the client declares no elicitation support, so such a call fails rather than being answered |
@@ -91,6 +92,7 @@ dashboard shell, where the token is entered) and `/api/health` are public.
   `ready_for_review`; `done` / `canceled` park for Approval. `close_task` and
   `update_task(status=done|canceled)` are governed by the shared `beforeTool`
   hook, and no task delete tool exists.
+- **Google Tasks** — on-demand access to the Owner's own Google Tasks lists through Google's official Tasks MCP server. The model can list task lists and tasks, read a task, and create, update, move, complete, or uncomplete tasks; writes go to the default list (`~default`) unless the Owner names another list. These are **Google Tasks**, not Pisen Tasks: they do not feed the Goal or KPI and are not synced with `TasksDoc`. Deletion and task-list creation/renaming are not registered ([ADR-0017](./docs/adr/0017-google-tasks-as-external-service.md)).
 - **Digest** — 07:00 local. Today's calendar, unfinished/stale/review-pending
   tasks, plus every Unanswered thread, each with who asked, what they need, and
   what Pisen recommends. Sent to the Owner.
@@ -109,7 +111,7 @@ dashboard shell, where the token is entered) and `/api/health` are public.
   `FollowupsDoc`; `list_followups` / `cancel_followup` and a prompt section make
   duplicates visible. The Worker's Lifecycle job queue arms one durable wake for
   the earliest reservation and fires due items as `app.followup` inputs, without
-  replacing the alarm shared with `PiHarness` ([ADR-0015](./docs/adr/0015-nonblocking-followups-and-event-intake.md)).
+  replacing the alarm shared with `PiHarness` ([ADR-0015](./docs/adr/0015-nonblocking-followups-and-event-intake.md)). Automatic follow-up runs are capped by `limits.followupsPerDay` (default 8) per local day; excess due items are consumed with a `followup.suppressed` Trace event so self-rescheduling cannot loop forever ([ADR-0018](./docs/adr/0018-bound-followup-runs-and-keep-chat-responsive.md)).
 - **External events** — `POST /api/event` accepts a validated, bounded event
   (`source`, `type`, `summary`, optional `data` / `steer`) behind the same
   control-plane guards and hands it to the model as an untrusted `app.event`
@@ -166,7 +168,7 @@ or an AI Gateway catalog id), not the OpenAI id from `pisen.config.json`.
 ## Verification
 
 ```bash
-npm test          # 94 tests, including a real process crash
+npm test          # 104 tests, including a real process crash
 npm run typecheck
 npm run worker:check   # wrangler deploy --dry-run
 ```
@@ -216,4 +218,4 @@ JSON file.
   three lenses, and what building this actually required.
 - [`GLOSSARY.md`](./GLOSSARY.md) — the words this project uses, and the ones it
   refuses to use.
-- [`docs/adr/`](./docs/adr) — seventeen decisions worth not re-litigating, including [ADR-0015 task Goal and KPI](./docs/adr/0015-task-goal-and-kpi.md).
+- [`docs/adr/`](./docs/adr) — nineteen decisions worth not re-litigating, including [ADR-0015 task Goal and KPI](./docs/adr/0015-task-goal-and-kpi.md) and [ADR-0017 Google Tasks](./docs/adr/0017-google-tasks-as-external-service.md).
